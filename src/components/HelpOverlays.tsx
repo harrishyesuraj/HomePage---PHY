@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react';
-import { HelpCircle, Keyboard, X, ShieldAlert, Sparkles, User, Info } from 'lucide-react';
+import { Keyboard, X, Info } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { KEYBOARD_SHORTCUTS } from '../data/keyboardShortcuts';
 
 interface HelpOverlaysProps {
   onFocusSearch: () => void;
   onToggleDarkMode: () => void;
+  onOpenSettings?: () => void;
 }
 
-export default function HelpOverlays({ onFocusSearch, onToggleDarkMode }: HelpOverlaysProps) {
+export default function HelpOverlays({ onFocusSearch, onToggleDarkMode, onOpenSettings }: HelpOverlaysProps) {
   const [isOpen, setIsOpen] = useState(false);
 
   // Global hotkey '?' trigger
@@ -30,22 +32,19 @@ export default function HelpOverlays({ onFocusSearch, onToggleDarkMode }: HelpOv
         } else if (e.key === 'd' || e.key === 'D') {
           e.preventDefault();
           onToggleDarkMode();
+        } else if (e.key === ',' && onOpenSettings) {
+          e.preventDefault();
+          setIsOpen(false);
+          onOpenSettings();
         }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onToggleDarkMode]);
+  }, [isOpen, onToggleDarkMode, onOpenSettings]);
 
-  const shortcutKeys = [
-    { key: '/', alternative: 'S', desc: 'Focus Google Search box' },
-    { key: ',', alternative: '', desc: 'Open General Settings & Wallpaper' },
-    { key: 'D', alternative: '', desc: 'Toggle Dark / Light color mode' },
-    { key: '?', alternative: 'Esc', desc: 'Toggle Keyboard Help Sheet' },
-    { key: 'Tab', alternative: '', desc: 'Cycle focus across interactive cards' },
-    { key: 'Enter', alternative: '', desc: 'Trigger or visit focused links' },
-  ];
+  const shortcutKeys = KEYBOARD_SHORTCUTS;
 
   return (
     <>

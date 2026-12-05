@@ -11,7 +11,7 @@ import BookmarksManager from './components/BookmarksManager';
 import PersonalNotesWidget from './components/PersonalNotesWidget';
 import ApplicationShortcuts from './components/ApplicationShortcuts';
 import HelpOverlays from './components/HelpOverlays';
-import GeneralSettingsModal from './components/GeneralSettingsModal';
+import GeneralSettingsModal, { GeneralSettingsTab } from './components/GeneralSettingsModal';
 import { DEFAULT_WALLPAPER, DEFAULT_GLASS } from './data/wallpapers';
 import { resolveAppKey } from './components/BrandLogos';
 
@@ -164,7 +164,13 @@ export default function App() {
 
   const [showConfigSettingsPanel, setShowConfigSettingsPanel] = useState(false);
   const [isGeneralSettingsOpen, setIsGeneralSettingsOpen] = useState(false);
+  const [generalSettingsTab, setGeneralSettingsTab] = useState<GeneralSettingsTab>('wallpaper');
   const [searchFocused, setSearchFocused] = useState(false);
+
+  const openGeneralSettings = (tab: GeneralSettingsTab = 'wallpaper') => {
+    setGeneralSettingsTab(tab);
+    setIsGeneralSettingsOpen(true);
+  };
 
   // Keyboard shortcut ',' to open settings
   useEffect(() => {
@@ -177,6 +183,7 @@ export default function App() {
       );
       if (!isInput && e.key === ',') {
         e.preventDefault();
+        setGeneralSettingsTab('wallpaper');
         setIsGeneralSettingsOpen(prev => !prev);
       }
     };
@@ -509,7 +516,7 @@ export default function App() {
           {/* General Settings Button for the Whole Page */}
           <button
             id="general-settings-open-btn"
-            onClick={() => setIsGeneralSettingsOpen(true)}
+            onClick={() => openGeneralSettings('wallpaper')}
             className="p-2 rounded-xl card-glass-panel border flex items-center justify-center text-xs font-semibold select-none transition-all cursor-pointer z-30 text-zinc-700 dark:text-zinc-200 hover:text-indigo-600 dark:hover:text-indigo-400 hover:scale-[1.05] active:scale-[0.98] shadow-sm hover:border-white/30"
             title="General Settings"
             aria-label="General Settings"
@@ -734,6 +741,7 @@ export default function App() {
                 onRenameFolder={handleRenameFolder}
                 onDeleteFolder={handleDeleteFolder}
                 onImportBookmarks={handleImportBookmarks}
+                onOpenSettings={() => openGeneralSettings('bookmarks')}
               />
             </div>
           )}
@@ -750,12 +758,18 @@ export default function App() {
       <GeneralSettingsModal 
         isOpen={isGeneralSettingsOpen}
         onClose={() => setIsGeneralSettingsOpen(false)}
+        initialTab={generalSettingsTab}
         settings={settings}
         onUpdateSettings={(newSettings) => setSettings(newSettings)}
         widgets={widgets}
         onToggleWidget={toggleWidget}
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode(prev => !prev)}
+        bookmarks={bookmarks}
+        onAddBookmark={handleAddBookmark}
+        onDeleteBookmark={handleDeleteBookmark}
+        onDeleteMultipleBookmarks={handleDeleteMultipleBookmarks}
+        onImportBookmarks={handleImportBookmarks}
         onResetDefaults={handleMasterReset}
         onMasterReset={handleMasterReset}
         onResetBookmarks={handleResetBookmarks}

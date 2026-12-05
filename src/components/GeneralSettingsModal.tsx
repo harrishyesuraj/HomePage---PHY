@@ -1,22 +1,48 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   X, Image as ImageIcon, Sliders, LayoutGrid, RotateCcw, 
   Upload, Link2, Check, Sparkles, Sun, Moon, Eye, EyeOff,
   Palette, Droplets, Laptop, ShieldCheck, CheckCircle2, AlertCircle,
-  Bookmark, FileText, Trash2, AlertTriangle
+  Bookmark, FileText, Trash2, AlertTriangle, Plus, Download,
+  CheckSquare, Square, Keyboard, Info, Folder, Search, ExternalLink
 } from 'lucide-react';
-import { AppSettings, WidgetVisibility, WallpaperConfig, GlassEffectConfig } from '../types';
+import { AppSettings, WidgetVisibility, WallpaperConfig, GlassEffectConfig, Bookmark as BookmarkType } from '../types';
 import { WALLPAPER_CATEGORIES, WALLPAPER_PRESETS, DEFAULT_WALLPAPER, DEFAULT_GLASS } from '../data/wallpapers';
+import { KEYBOARD_SHORTCUTS } from '../data/keyboardShortcuts';
+import {
+  DEFAULT_BOOKMARK_CATEGORIES,
+  exportBookmarksAsHTML,
+  exportBookmarksAsJSON,
+  getBookmarkDomainName,
+  isValidBookmarkUrl,
+  normalizeBookmarkUrl,
+  parseBookmarksFile,
+} from '../utils/bookmarks';
+
+export type GeneralSettingsTab =
+  | 'wallpaper'
+  | 'glass'
+  | 'appearance'
+  | 'widgets'
+  | 'bookmarks'
+  | 'shortcuts'
+  | 'reset';
 
 interface GeneralSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialTab?: GeneralSettingsTab;
   settings: AppSettings;
   onUpdateSettings: (newSettings: AppSettings) => void;
   widgets: WidgetVisibility;
   onToggleWidget: (key: keyof WidgetVisibility) => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
+  bookmarks?: BookmarkType[];
+  onAddBookmark?: (title: string, url: string, category: string, folder?: string) => void;
+  onDeleteBookmark?: (id: string) => void;
+  onDeleteMultipleBookmarks?: (ids: string[]) => void;
+  onImportBookmarks?: (imported: BookmarkType[]) => void;
   onResetDefaults?: () => void;
   onMasterReset: () => void;
   onResetBookmarks: () => void;
@@ -31,12 +57,18 @@ interface GeneralSettingsModalProps {
 export default function GeneralSettingsModal({
   isOpen,
   onClose,
+  initialTab = 'wallpaper',
   settings,
   onUpdateSettings,
   widgets,
   onToggleWidget,
   darkMode,
   onToggleDarkMode,
+  bookmarks = [],
+  onAddBookmark,
+  onDeleteBookmark,
+  onDeleteMultipleBookmarks,
+  onImportBookmarks,
   onResetDefaults,
   onMasterReset,
   onResetBookmarks,
@@ -47,7 +79,7 @@ export default function GeneralSettingsModal({
   onResetAppearance,
   onResetWidgets,
 }: GeneralSettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<'wallpaper' | 'glass' | 'appearance' | 'widgets' | 'reset'>('wallpaper');
+  const [activeTab, setActiveTab] = useState<GeneralSettingsTab>(initialTab);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [customUrlInput, setCustomUrlInput] = useState('');
   const [urlPreviewError, setUrlPreviewError] = useState('');
@@ -55,9 +87,168 @@ export default function GeneralSettingsModal({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<string | null>(null);
 
+  // Bookmarks tab state
+  const [bmTitle, setBmTitle] = useState('');
+  const [bmUrl, setBmUrl] = useState('');
+  const [bmCategory, setBmCategory] = useState('Dev');
+  const [bmCustomCategory, setBmCustomCategory] = useState('');
+  const [bmFolder, setBmFolder] = useState('');
+  const [bmFormError, setBmFormError] = useState('');
+
+  // Bookmarks import state
+  const [pendingImportList, setPendingImportList] = useState<BookmarkType[]>([]);
+  const [importSummary, setImportSummary] = useState<{
+    count: number;
+    categories: string[];
+    folders: string[];
+  } | null>(null);
+  const [bmImportError, setBmImportError] = useState('');
+  const bookmarkFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Bookmarks multi-select state
+  const [bmSearch, setBmSearch] = useState('');
+  const [bmFilterCategory, setBmFilterCategory] = useState('All');
+  const [selectedBookmarkIds, setSelectedBookmarkIds] = useState<Set<string>>(new Set());
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+      setConfirmAction(null);
+    }
+  }, [isOpen, initialTab]);
+
+  const availableBookmarkCategories = useMemo(() => {
+    const set = new Set<string>(DEFAULT_BOOKMARK_CATEGORIES);
+    bookmarks.forEach((b) => {
+      if (b.category) set.add(b.category);
+    });
+    return Array.from(set);
+  }, [bookmarks]);
+
+  const filteredBookmarks = useMemo(() => {
+    const query = bmSearch.trim().toLowerCase();
+    return bookmarks.filter((b) => {
+      if (bmFilterCategory !== 'All' && b.category !== bmFilterCategory) return false;
+      if (!query) return true;
+      return (
+        b.title.toLowerCase().includes(query) ||
+        b.url.toLowerCase().includes(query) ||
+        (b.category || '').toLowerCase().includes(query) ||
+        (b.folder || '').toLowerCase().includes(query)
+      );
+    });
+  }, [bookmarks, bmFilterCategory, bmSearch]);
+
   if (!isOpen) return null;
+
+  const handleAddBookmarkSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setBmFormError('');
+    if (!bmUrl.trim()) {
+      setBmFormError('Please enter a website URL.');
+      return;
+    }
+    if (!isValidBookmarkUrl(bmUrl)) {
+      setBmFormError('Please enter a valid http(s) URL.');
+      return;
+    }
+    const normalizedUrl = normalizeBookmarkUrl(bmUrl);
+    const finalTitle = bmTitle.trim() || getBookmarkDomainName(normalizedUrl);
+    const finalCategory =
+      bmCategory === '__custom__'
+        ? bmCustomCategory.trim() || 'General'
+        : bmCategory || 'Dev';
+    const finalFolder = bmFolder.trim() || undefined;
+
+    if (onAddBookmark) {
+      onAddBookmark(finalTitle, normalizedUrl, finalCategory, finalFolder);
+      setBmTitle('');
+      setBmUrl('');
+      setBmFolder('');
+      setBmCustomCategory('');
+      if (bmCategory === '__custom__') {
+        setBmCategory(finalCategory);
+      }
+      showFeedback(`Added "${finalTitle}" to ${finalCategory}`);
+    }
+  };
+
+  const handleBookmarkFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBmImportError('');
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const content = event.target?.result as string;
+      if (!content) {
+        setBmImportError('Selected file appears to be empty.');
+        return;
+      }
+      const { parsed, categories, folders } = parseBookmarksFile(content, file.name);
+      if (parsed.length === 0) {
+        setBmImportError('No valid bookmarks found. Upload a Chrome HTML or JSON backup file.');
+        setPendingImportList([]);
+        setImportSummary(null);
+        return;
+      }
+      setPendingImportList(parsed);
+      setImportSummary({ count: parsed.length, categories, folders });
+    };
+    reader.onerror = () => {
+      setBmImportError('Failed to read the selected file.');
+    };
+    reader.readAsText(file);
+    if (bookmarkFileInputRef.current) bookmarkFileInputRef.current.value = '';
+  };
+
+  const handleConfirmBookmarkImport = () => {
+    if (!onImportBookmarks || pendingImportList.length === 0) return;
+    onImportBookmarks(pendingImportList);
+    showFeedback(`Imported ${pendingImportList.length} bookmarks`);
+    setPendingImportList([]);
+    setImportSummary(null);
+    setBmImportError('');
+  };
+
+  const toggleSelectBookmarkId = (id: string) => {
+    setSelectedBookmarkIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allFilteredSelected =
+    filteredBookmarks.length > 0 &&
+    filteredBookmarks.every((b) => selectedBookmarkIds.has(b.id));
+
+  const handleToggleSelectAllFiltered = () => {
+    setSelectedBookmarkIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        filteredBookmarks.forEach((b) => next.delete(b.id));
+      } else {
+        filteredBookmarks.forEach((b) => next.add(b.id));
+      }
+      return next;
+    });
+  };
+
+  const handleDeleteSelectedBookmarks = () => {
+    const ids = Array.from<string>(selectedBookmarkIds);
+    if (ids.length === 0) return;
+    if (onDeleteMultipleBookmarks) {
+      onDeleteMultipleBookmarks(ids);
+    } else if (onDeleteBookmark) {
+      ids.forEach((id) => onDeleteBookmark(id));
+    }
+    setSelectedBookmarkIds(new Set());
+    setConfirmAction(null);
+    showFeedback(`Deleted ${ids.length} selected bookmark${ids.length === 1 ? '' : 's'}`);
+  };
 
   const currentWallpaper: WallpaperConfig = settings.wallpaper || DEFAULT_WALLPAPER;
   const currentGlass: GlassEffectConfig = settings.glass || DEFAULT_GLASS;
@@ -618,6 +809,32 @@ export default function GeneralSettingsModal({
           >
             <LayoutGrid className="w-4 h-4" />
             <span>Widgets & Layout</span>
+          </button>
+
+          <button
+            id="tab-bookmarks-settings-btn"
+            onClick={() => setActiveTab('bookmarks')}
+            className={`px-4 py-2.5 text-xs font-semibold tracking-wide border-b-2 transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+              activeTab === 'bookmarks'
+                ? 'border-indigo-400 text-indigo-300 bg-indigo-500/10 rounded-t-xl'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/5 rounded-t-xl'
+            }`}
+          >
+            <Bookmark className="w-4 h-4" />
+            <span>Bookmarks</span>
+          </button>
+
+          <button
+            id="tab-keyboard-shortcuts-btn"
+            onClick={() => setActiveTab('shortcuts')}
+            className={`px-4 py-2.5 text-xs font-semibold tracking-wide border-b-2 transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+              activeTab === 'shortcuts'
+                ? 'border-indigo-400 text-indigo-300 bg-indigo-500/10 rounded-t-xl'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/5 rounded-t-xl'
+            }`}
+          >
+            <Keyboard className="w-4 h-4" />
+            <span>Keyboard Shortcuts</span>
           </button>
 
           <button
@@ -1200,7 +1417,416 @@ export default function GeneralSettingsModal({
             </div>
           )}
 
-          {/* TAB 5: RESET & DEFAULTS */}
+          {/* TAB 5: BOOKMARKS MANAGER */}
+          {activeTab === 'bookmarks' && (
+            <div className="space-y-5">
+              {/* 1. Add Bookmark Card */}
+              <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-200 flex items-center gap-2">
+                      <Plus className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>Add New Bookmark</span>
+                    </h4>
+                    <p className="text-[11px] text-zinc-400">
+                      Save a link directly to any category or subfolder on your dashboard.
+                    </p>
+                  </div>
+                  <span className="text-[10px] font-mono text-zinc-400 bg-white/5 border border-white/10 px-2 py-0.5 rounded-lg">
+                    {bookmarks.length} total
+                  </span>
+                </div>
+
+                <form onSubmit={handleAddBookmarkSubmit} className="space-y-3 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      id="settings-bookmark-title-input"
+                      type="text"
+                      placeholder="Title (optional, auto-detected from URL)"
+                      value={bmTitle}
+                      onChange={(e) => setBmTitle(e.target.value)}
+                      className="text-xs px-3 py-2 bg-black/30 border border-white/10 rounded-xl focus:outline-none focus:border-indigo-400 text-white placeholder-zinc-500"
+                    />
+                    <input
+                      id="settings-bookmark-url-input"
+                      type="text"
+                      placeholder="Website URL (e.g. github.com)"
+                      value={bmUrl}
+                      onChange={(e) => setBmUrl(e.target.value)}
+                      className="text-xs px-3 py-2 bg-black/30 border border-white/10 rounded-xl focus:outline-none focus:border-indigo-400 text-white placeholder-zinc-500 font-mono"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <select
+                      id="settings-bookmark-category-select"
+                      value={bmCategory}
+                      onChange={(e) => setBmCategory(e.target.value)}
+                      className="text-xs px-3 py-2 bg-zinc-900 border border-white/10 rounded-xl focus:outline-none focus:border-indigo-400 text-white"
+                    >
+                      {availableBookmarkCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                      <option value="__custom__">+ New Category...</option>
+                    </select>
+
+                    {bmCategory === '__custom__' ? (
+                      <input
+                        id="settings-bookmark-custom-category-input"
+                        type="text"
+                        placeholder="New category name"
+                        value={bmCustomCategory}
+                        onChange={(e) => setBmCustomCategory(e.target.value)}
+                        className="text-xs px-3 py-2 bg-black/30 border border-white/10 rounded-xl focus:outline-none focus:border-indigo-400 text-white placeholder-zinc-500"
+                      />
+                    ) : (
+                      <input
+                        id="settings-bookmark-folder-input"
+                        type="text"
+                        placeholder="Subfolder (optional)"
+                        value={bmFolder}
+                        onChange={(e) => setBmFolder(e.target.value)}
+                        className="text-xs px-3 py-2 bg-black/30 border border-white/10 rounded-xl focus:outline-none focus:border-indigo-400 text-white placeholder-zinc-500"
+                      />
+                    )}
+
+                    <button
+                      id="settings-bookmark-submit-btn"
+                      type="submit"
+                      className="py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Save Bookmark</span>
+                    </button>
+                  </div>
+
+                  {bmCategory === '__custom__' && (
+                    <input
+                      type="text"
+                      placeholder="Subfolder (optional)"
+                      value={bmFolder}
+                      onChange={(e) => setBmFolder(e.target.value)}
+                      className="w-full sm:w-1/2 text-xs px-3 py-2 bg-black/30 border border-white/10 rounded-xl focus:outline-none focus:border-indigo-400 text-white placeholder-zinc-500"
+                    />
+                  )}
+
+                  {bmFormError && (
+                    <p className="text-[11px] font-mono text-red-400 flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      {bmFormError}
+                    </p>
+                  )}
+                </form>
+              </div>
+
+              {/* 2. Import & Export Card */}
+              <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-3">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-200 flex items-center gap-2">
+                    <Upload className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Import & Export Bookmarks</span>
+                  </h4>
+                  <p className="text-[11px] text-zinc-400">
+                    Import hierarchical Chrome, Firefox, or Safari HTML exports or JSON backups, or download your current collection.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <input
+                    ref={bookmarkFileInputRef}
+                    type="file"
+                    accept=".html,.htm,.json"
+                    onChange={handleBookmarkFileSelect}
+                    className="hidden"
+                  />
+                  <button
+                    id="settings-import-bookmarks-btn"
+                    type="button"
+                    onClick={() => bookmarkFileInputRef.current?.click()}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Import HTML / JSON</span>
+                  </button>
+
+                  <button
+                    id="settings-export-json-btn"
+                    type="button"
+                    onClick={() => {
+                      if (exportBookmarksAsJSON(bookmarks)) {
+                        showFeedback(`Exported ${bookmarks.length} bookmarks as JSON`);
+                      } else {
+                        showFeedback('No bookmarks to export');
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export JSON</span>
+                  </button>
+
+                  <button
+                    id="settings-export-html-btn"
+                    type="button"
+                    onClick={() => {
+                      if (exportBookmarksAsHTML(bookmarks)) {
+                        showFeedback(`Exported ${bookmarks.length} bookmarks as Chrome HTML`);
+                      } else {
+                        showFeedback('No bookmarks to export');
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export Chrome HTML</span>
+                  </button>
+                </div>
+
+                {bmImportError && (
+                  <p className="text-[11px] font-mono text-red-400 flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    {bmImportError}
+                  </p>
+                )}
+
+                {importSummary && pendingImportList.length > 0 && (
+                  <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs text-emerald-200">
+                      <span className="font-bold">Ready to import {importSummary.count} bookmarks</span>
+                      <span className="block text-[11px] text-emerald-300/80 font-mono">
+                        {importSummary.categories.length} categor{importSummary.categories.length === 1 ? 'y' : 'ies'}
+                        {importSummary.folders.length > 0 ? ` • ${importSummary.folders.length} subfolder${importSummary.folders.length === 1 ? '' : 's'}` : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleConfirmBookmarkImport}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer flex items-center gap-1"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Confirm Import</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingImportList([]);
+                          setImportSummary(null);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-300 text-xs cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Multi-Select & Bulk Delete Card */}
+              <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-200 flex items-center gap-2">
+                      <CheckSquare className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>Select & Manage Bookmarks</span>
+                    </h4>
+                    <p className="text-[11px] text-zinc-400">
+                      Filter saved bookmarks, select multiple items, and remove them in bulk.
+                    </p>
+                  </div>
+
+                  {selectedBookmarkIds.size > 0 && (
+                    <div className="flex items-center gap-2">
+                      {confirmAction === 'bulk-delete-bookmarks' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleDeleteSelectedBookmarks}
+                            className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Confirm Delete ({selectedBookmarkIds.size})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmAction(null)}
+                            className="px-2.5 py-1.5 rounded-lg bg-white/10 text-zinc-300 text-[11px] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          id="settings-delete-selected-bookmarks-btn"
+                          type="button"
+                          onClick={() => setConfirmAction('bulk-delete-bookmarks')}
+                          className="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-[11px] font-semibold cursor-pointer flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Delete Selected ({selectedBookmarkIds.size})</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Search & Category Filter */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-zinc-400" />
+                    <input
+                      type="text"
+                      placeholder="Filter by title, URL, or folder..."
+                      value={bmSearch}
+                      onChange={(e) => setBmSearch(e.target.value)}
+                      className="w-full text-xs pl-8 pr-3 py-2 bg-black/30 border border-white/10 rounded-xl focus:outline-none focus:border-indigo-400 text-white placeholder-zinc-500"
+                    />
+                  </div>
+                  <select
+                    value={bmFilterCategory}
+                    onChange={(e) => setBmFilterCategory(e.target.value)}
+                    className="text-xs px-3 py-2 bg-zinc-900 border border-white/10 rounded-xl focus:outline-none focus:border-indigo-400 text-white"
+                  >
+                    <option value="All">All Categories ({bookmarks.length})</option>
+                    {availableBookmarkCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleToggleSelectAllFiltered}
+                    disabled={filteredBookmarks.length === 0}
+                    className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-40 text-xs font-semibold text-zinc-200 cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  >
+                    {allFilteredSelected ? (
+                      <CheckSquare className="w-3.5 h-3.5 text-indigo-400" />
+                    ) : (
+                      <Square className="w-3.5 h-3.5 text-zinc-400" />
+                    )}
+                    <span>{allFilteredSelected ? 'Deselect All' : 'Select All'}</span>
+                  </button>
+                </div>
+
+                {/* Scrollable Checklist */}
+                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1 scrollbar-thin">
+                  {filteredBookmarks.length > 0 ? (
+                    filteredBookmarks.map((b) => {
+                      const isChecked = selectedBookmarkIds.has(b.id);
+                      return (
+                        <div
+                          key={b.id}
+                          onClick={() => toggleSelectBookmarkId(b.id)}
+                          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-colors cursor-pointer ${
+                            isChecked
+                              ? 'bg-indigo-500/15 border-indigo-400/40 text-white'
+                              : 'bg-black/20 border-white/5 hover:bg-white/5 text-zinc-300'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            {isChecked ? (
+                              <CheckSquare className="w-4 h-4 text-indigo-400 shrink-0" />
+                            ) : (
+                              <Square className="w-4 h-4 text-zinc-500 shrink-0" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <span className="block text-xs font-medium truncate">{b.title}</span>
+                              <span className="block text-[10px] text-zinc-500 font-mono truncate">
+                                {getBookmarkDomainName(b.url)}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {b.folder && (
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 flex items-center gap-0.5">
+                                <Folder className="w-2.5 h-2.5" />
+                                {b.folder}
+                              </span>
+                            )}
+                            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-zinc-400">
+                              {b.category}
+                            </span>
+                            <a
+                              href={b.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="p-1 text-zinc-500 hover:text-indigo-300 transition-colors"
+                              title="Open bookmark"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="py-6 text-center text-xs text-zinc-500 font-mono">
+                      No bookmarks match this filter.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 6: KEYBOARD SHORTCUTS */}
+          {activeTab === 'shortcuts' && (
+            <div className="space-y-5">
+              <div className="p-5 rounded-2xl bg-white/5 border border-white/10 space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-indigo-500/20 border border-indigo-500/30 text-indigo-300">
+                    <Keyboard className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-white">Keyboard Shortcuts Reference</h4>
+                    <p className="text-xs text-zinc-400">
+                      Navigate your dashboard hands-free. Shortcuts trigger when no text field is focused.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-white/10">
+                  {KEYBOARD_SHORTCUTS.map((item, index) => (
+                    <div
+                      key={index}
+                      id={`settings-shortcut-row-${index}`}
+                      className="flex items-center justify-between py-3"
+                    >
+                      <span className="text-xs text-zinc-200 font-medium">{item.desc}</span>
+                      <div className="flex items-center gap-1.5">
+                        <kbd className="px-2.5 py-1 text-[11px] font-bold font-mono text-zinc-100 bg-zinc-900 border border-white/20 rounded-lg shadow-sm">
+                          {item.key}
+                        </kbd>
+                        {item.alternative && (
+                          <>
+                            <span className="text-[10px] text-zinc-400 font-mono">or</span>
+                            <kbd className="px-2.5 py-1 text-[11px] font-bold font-mono text-zinc-100 bg-zinc-900 border border-white/20 rounded-lg shadow-sm">
+                              {item.alternative}
+                            </kbd>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-start gap-3">
+                <Info className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+                <div className="text-xs text-zinc-300 space-y-1">
+                  <p className="font-semibold text-white">Quick Overlay & Accessibility</p>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Press <kbd className="px-1.5 py-0.5 bg-zinc-900 border border-white/15 rounded text-[10px] font-mono text-zinc-200">?</kbd> anytime on the dashboard to pop open the floating keyboard help sheet, or press <kbd className="px-1.5 py-0.5 bg-zinc-900 border border-white/15 rounded text-[10px] font-mono text-zinc-200">Tab</kbd> to cycle focus across interactive widgets.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 7: RESET & DEFAULTS */}
           {activeTab === 'reset' && (
             <div className="space-y-6">
               {renderResetCenter()}

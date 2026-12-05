@@ -467,81 +467,18 @@ export default function BookmarksManager({
             )}
           </div>
 
-          <div className="flex items-center gap-1">
-            {/* Multi-Select Toggle Button */}
-            <button
-              id="select-bookmarks-mode-toggle"
-              onClick={() => {
-                setIsSelectMode(!isSelectMode);
-                setSelectedIds(new Set());
-              }}
-              className={`p-1.5 px-2 rounded-lg text-[10px] uppercase tracking-wider font-semibold border transition-all cursor-pointer flex items-center gap-1 ${
-                isSelectMode
-                  ? 'bg-indigo-600 text-white border-transparent shadow'
-                  : 'bg-white/60 dark:bg-white/5 text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 border-zinc-200/40 dark:border-white/5'
-              }`}
-              title="Multi-select Bookmarks"
-            >
-              <CheckSquare className="w-3 h-3" />
-              <span className="hidden sm:inline">Select</span>
-            </button>
-
-            {/* Export Bookmarks Button */}
-            <div className="relative group">
+          <div className="flex items-center gap-1.5">
+            {onOpenSettings && (
               <button
-                id="export-bookmarks-button"
-                onClick={handleExportJSON}
-                className="p-1.5 px-2 rounded-lg text-[10px] uppercase tracking-wider font-semibold bg-white/60 dark:bg-white/5 text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 border border-zinc-200/40 dark:border-white/5 transition-colors cursor-pointer flex items-center gap-1"
-                title="Export Bookmarks (Click JSON / Right click Chrome HTML)"
+                id="bookmarks-settings-btn"
+                onClick={onOpenSettings}
+                className="p-1.5 rounded-lg bg-white/60 dark:bg-white/5 text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 border border-zinc-200/40 dark:border-white/5 transition-all cursor-pointer"
+                title="Bookmarks Settings (Add, Select, Import, Export)"
+                aria-label="Bookmarks Settings"
               >
-                <Download className="w-3 h-3" />
-                <span className="hidden sm:inline">Export</span>
+                <Settings className="w-3.5 h-3.5" />
               </button>
-            </div>
-
-            {/* Import Bookmarks Button */}
-            <button
-              id="import-bookmarks-button"
-              onClick={() => {
-                setIsImporting(!isImporting);
-                setIsAdding(false);
-                setValidationError('');
-                setPendingImportList([]);
-                setImportSummary(null);
-              }}
-              className={`p-1.5 px-2 rounded-lg text-[10px] uppercase tracking-wider font-semibold border transition-colors cursor-pointer flex items-center gap-1 ${
-                isImporting 
-                  ? 'bg-indigo-600 text-white border-transparent' 
-                  : 'bg-white/60 dark:bg-white/5 text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 border-zinc-200/40 dark:border-white/5'
-              }`}
-              title="Import Bookmarks from Chrome / HTML / JSON"
-            >
-              <Upload className="w-3 h-3" />
-              <span className="hidden sm:inline">Import</span>
-            </button>
-
-            {/* Add Link Button */}
-            <button
-              id="add-bookmark-button"
-              onClick={() => {
-                setIsAdding(!isAdding);
-                setIsImporting(false);
-                setIsSelectMode(false);
-              }}
-              className="p-1.5 px-2.5 rounded-lg text-[10px] uppercase tracking-wider font-semibold bg-white/60 dark:bg-white/5 text-zinc-500 dark:text-zinc-300 hover:bg-indigo-500/10 hover:text-indigo-400 border border-zinc-200/40 dark:border-white/5 transition-colors cursor-pointer flex items-center gap-1"
-            >
-              {isAdding ? (
-                <>
-                  <X className="w-3 h-3" />
-                  <span>Cancel</span>
-                </>
-              ) : (
-                <>
-                  <Plus className="w-3 h-3" />
-                  <span>Add</span>
-                </>
-              )}
-            </button>
+            )}
           </div>
         </div>
 
