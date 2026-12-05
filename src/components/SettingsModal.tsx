@@ -11,12 +11,36 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { AccentColor, GeocodingResult, ImportedBookmarkEntry, UserProfile } from '../types';
+import type {
+  AccentColor,
+  GeocodingResult,
+  ImportedBookmarkEntry,
+  SearchProvider,
+  UserProfile,
+  WallpaperPreset,
+} from '../types';
 import { searchCities } from '../utils/weather';
+import { getExternalLinkAttrs } from '../utils/linkAttrs';
 import { DEFAULT_GOOGLE_APP_ORDER } from '../data/googleApps';
 import { FIREBASE_PROJECT_ID } from '../lib/firebase';
 
-export type SettingsTab = 'general' | 'bookmarks' | 'weather' | 'sync' | 'domain';
+export type SettingsTab = 'general' | 'bookmarks' | 'widgets' | 'weather' | 'sync' | 'domain';
+
+export type UserPreferencesPatch = Partial<{
+  accentColor: AccentColor;
+  useCelsius: boolean;
+  showClock: boolean;
+  showGreeting: boolean;
+  showNotes: boolean;
+  showSearch: boolean;
+  searchProvider: SearchProvider;
+  openLinksInNewTab: boolean;
+  saveRecentPrompts: boolean;
+  showWallpaperTuning: boolean;
+  wallpaperPreset: WallpaperPreset;
+  glassOpacity: number;
+  hiddenAiAgentIds: string[];
+}>;
 
 interface SettingsModalProps {
   open: boolean;
@@ -24,12 +48,7 @@ interface SettingsModalProps {
   profile: UserProfile | null;
   legacyBookmarks: ImportedBookmarkEntry[];
   onClose: () => void;
-  onUpdatePreferences: (patch: Partial<{
-    accentColor: AccentColor;
-    useCelsius: boolean;
-    showClock: boolean;
-    showGreeting: boolean;
-  }>) => Promise<void>;
+  onUpdatePreferences: (patch: UserPreferencesPatch) => Promise<void>;
   onResetGoogleOrder: (order: string[]) => Promise<void>;
   onUpdateManualCity: (city: string, lat: number | null, lon: number | null) => Promise<void>;
   onOpenImportModal: () => void;
@@ -45,6 +64,21 @@ const ACCENTS: Array<{ id: AccentColor; label: string; swatch: string }> = [
   { id: 'violet', label: 'Violet', swatch: '#8b5cf6' },
   { id: 'amber', label: 'Amber', swatch: '#f59e0b' },
   { id: 'rose', label: 'Rose', swatch: '#f43f5e' },
+];
+
+const WALLPAPERS: Array<{ id: WallpaperPreset; label: string; preview: string }> = [
+  { id: 'midnight', label: 'Midnight', preview: 'linear-gradient(135deg, #1b2244, #06080d)' },
+  { id: 'aurora', label: 'Aurora', preview: 'linear-gradient(135deg, #0d3a36, #1f2251)' },
+  { id: 'ocean', label: 'Ocean', preview: 'linear-gradient(135deg, #0a3156, #040914)' },
+  { id: 'ember', label: 'Ember', preview: 'linear-gradient(135deg, #431823, #0b0708)' },
+  { id: 'graphite', label: 'Graphite', preview: 'linear-gradient(135deg, #272930, #090a0d)' },
+];
+
+const SEARCH_PROVIDERS: Array<{ id: SearchProvider; label: string }> = [
+  { id: 'google', label: 'Google' },
+  { id: 'duckduckgo', label: 'DuckDuckGo' },
+  { id: 'bing', label: 'Bing' },
+  { id: 'github', label: 'GitHub' },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -91,6 +125,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
   const firebaseAuthConsoleUrl = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`;
+  const externalLinkAttrs = getExternalLinkAttrs(profile.openLinksInNewTab);
 
   const handleCitySearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,6 +140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const tabs: Array<{ id: SettingsTab; label: string }> = [
     { id: 'general', label: 'General' },
+    { id: 'widgets', label: 'Widgets' },
     { id: 'bookmarks', label: 'Bookmarks' },
     { id: 'weather', label: 'Weather' },
     { id: 'sync', label: 'Extension sync' },
@@ -164,7 +200,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="p-6 overflow-y-auto scrollbar-thin space-y-5 text-sm">
           {tab === 'general' && (
             <>
-              <div className="space-y-3">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-zinc-100 font-medium">Open links in</p>
+                  <p className="text-xs text-zinc-400">
+                    Ctrl/Cmd+click and middle-click always open in a new tab.
+                  </p>
+                </div>
+                <div className="inline-flex p-1 rounded-xl bg-white/[0.05] border border-white/[0.08] shrink-0">
+                  <button
+                    type="button"
+                    aria-pressed={!profile.openLinksInNewTab}
+                    onClick={() => onUpdatePreferences({ openLinksInNewTab: false })}
+                    className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                      !profile.openLinksInNewTab
+                        ? 'bg-white/[0.16] text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Same tab
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={profile.openLinksInNewTab}
+                    onClick={() => onUpdatePreferences({ openLinksInNewTab: true })}
+                    className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                      profile.openLinksInNewTab
+                        ? 'bg-white/[0.16] text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    New tab
+                  </button>
+                </div>
+              </div>
+
+              <div className="border-t border-white/[0.08] pt-4 space-y-3">
                 <label className="flex items-center justify-between gap-4 cursor-pointer">
                   <div>
                     <p className="text-zinc-100 font-medium">Top bar clock</p>
@@ -235,6 +306,136 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </>
           )}
 
+          {tab === 'widgets' && (
+            <div className="space-y-4">
+              <p className="text-xs text-zinc-400">
+                Optional widgets are hidden by default to keep the dashboard clean and fast.
+              </p>
+
+              <div className="space-y-3.5">
+                <label className="flex items-center justify-between gap-4 cursor-pointer">
+                  <div>
+                    <p className="text-zinc-100 font-medium">Web search bar</p>
+                    <p className="text-xs text-zinc-400">Quick search across Google, DuckDuckGo, Bing, or GitHub.</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={profile.showSearch}
+                    onChange={(e) => onUpdatePreferences({ showSearch: e.target.checked })}
+                    className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                  />
+                </label>
+
+                {profile.showSearch && (
+                  <div className="flex items-center justify-between gap-3 pl-3 border-l border-white/[0.08]">
+                    <span className="text-xs text-zinc-400">Default search engine</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {SEARCH_PROVIDERS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => onUpdatePreferences({ searchProvider: p.id })}
+                          className={`px-2.5 py-1 rounded-lg text-xs cursor-pointer ${
+                            profile.searchProvider === p.id
+                              ? 'bg-white/[0.16] text-white'
+                              : 'bg-white/[0.04] text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <label className="flex items-center justify-between gap-4 cursor-pointer">
+                  <div>
+                    <p className="text-zinc-100 font-medium">Personal notes</p>
+                    <p className="text-xs text-zinc-400">Synced scratchpad notes stored privately in your account.</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={profile.showNotes}
+                    onChange={(e) => onUpdatePreferences({ showNotes: e.target.checked })}
+                    className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-4 cursor-pointer">
+                  <div>
+                    <p className="text-zinc-100 font-medium">Wallpaper &amp; glass tuning bar</p>
+                    <p className="text-xs text-zinc-400">Pin quick backdrop and glass opacity controls on the page.</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={profile.showWallpaperTuning}
+                    onChange={(e) => onUpdatePreferences({ showWallpaperTuning: e.target.checked })}
+                    className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-4 cursor-pointer pt-2 border-t border-white/[0.08]">
+                  <div>
+                    <p className="text-zinc-100 font-medium">Save recent AI prompts</p>
+                    <p className="text-xs text-zinc-400">
+                      Off by default. When enabled, prompts sent from the AI Agents bar are saved to your account with a one-click Delete all button.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={profile.saveRecentPrompts}
+                    onChange={(e) => onUpdatePreferences({ saveRecentPrompts: e.target.checked })}
+                    className="w-4 h-4 accent-indigo-500 cursor-pointer shrink-0"
+                  />
+                </label>
+              </div>
+
+              <div className="border-t border-white/[0.08] pt-4 space-y-3">
+                <p className="text-zinc-100 font-medium">Backdrop &amp; glass</p>
+                <div className="flex flex-wrap gap-2">
+                  {WALLPAPERS.map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => onUpdatePreferences({ wallpaperPreset: w.id })}
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs border transition-colors cursor-pointer ${
+                        profile.wallpaperPreset === w.id
+                          ? 'bg-white/[0.12] border-white/35 text-white'
+                          : 'bg-white/[0.03] border-white/[0.08] text-zinc-300 hover:bg-white/[0.07]'
+                      }`}
+                    >
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/20"
+                        style={{ background: w.preview }}
+                      />
+                      {w.label}
+                    </button>
+                  ))}
+                </div>
+
+                <label className="flex items-center justify-between gap-4 pt-1">
+                  <span className="text-xs text-zinc-400">Glass surface opacity</span>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="range"
+                      min={35}
+                      max={95}
+                      step={1}
+                      value={profile.glassOpacity}
+                      onChange={(e) =>
+                        onUpdatePreferences({ glassOpacity: Number(e.target.value) })
+                      }
+                      className="w-32 accent-indigo-500 cursor-pointer"
+                    />
+                    <span className="text-xs tabular-nums text-zinc-200 w-9 text-right">
+                      {profile.glassOpacity}%
+                    </span>
+                  </div>
+                </label>
+              </div>
+            </div>
+          )}
+
           {tab === 'bookmarks' && (
             <div className="space-y-4">
               <div className="space-y-1">
@@ -242,7 +443,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <p className="text-xs text-zinc-400 leading-relaxed">
                   Import a Netscape HTML export from Chrome, Edge, Firefox, or Safari, or a JSON file.
                   The web app cannot read Chrome Sync directly — use this import flow or the companion
-                  extension (Phase 2).
+                  Chrome/Edge extension.
                 </p>
                 <div className="pt-2">
                   <button
@@ -478,8 +679,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <a
                 href={firebaseAuthConsoleUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                {...externalLinkAttrs}
                 className="inline-flex items-center gap-1.5 text-zinc-100 hover:underline pt-1"
               >
                 Open Firebase Authorized Domains

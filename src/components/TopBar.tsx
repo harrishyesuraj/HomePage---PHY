@@ -4,16 +4,18 @@ import {
   Home,
   LogOut,
   Settings,
+  Smartphone,
   AlertCircle,
   Loader2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import type { CachedUserHint } from '../hooks/useAuth';
 import type { WeatherData } from '../types';
 import { formatTemp } from '../utils/weather';
 import { WeatherConditionIcon, WeatherPopover } from './WeatherPopover';
 
 interface TopBarProps {
-  user: User;
+  user: User | CachedUserHint;
   showClock: boolean;
   showGreeting: boolean;
   useCelsius: boolean;
@@ -21,9 +23,12 @@ interface TopBarProps {
   weatherFromCache: boolean;
   weatherLoading: boolean;
   weatherError: string | null;
+  canInstallPwa: boolean;
+  isPwaInstalled: boolean;
+  onInstallPwa: () => void;
   onToggleUnit: () => void;
   onRefreshWeather: () => void;
-  onOpenSettings: (tab?: 'general' | 'bookmarks' | 'weather' | 'sync' | 'domain') => void;
+  onOpenSettings: (tab?: 'general' | 'bookmarks' | 'widgets' | 'weather' | 'sync' | 'domain') => void;
   onOpenHomeGuide: () => void;
   onExportJson: () => void;
   onExportHtml: () => void;
@@ -45,6 +50,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   weatherFromCache,
   weatherLoading,
   weatherError,
+  canInstallPwa,
+  isPwaInstalled,
+  onInstallPwa,
   onToggleUnit,
   onRefreshWeather,
   onOpenSettings,
@@ -93,7 +101,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const initials = (user.displayName || user.email || 'U').slice(0, 1).toUpperCase();
 
   return (
-    <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+    <header className="dashboard-container h-14 flex items-center justify-between gap-4">
       {/* Left: optional clock / greeting or subtle title */}
       <div className="min-w-0 flex items-baseline gap-2.5">
         {showClock ? (
@@ -221,6 +229,28 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <Settings className="w-4 h-4 text-zinc-400" />
                 Settings
               </button>
+
+              {canInstallPwa && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onInstallPwa();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-indigo-200 hover:bg-indigo-500/15 transition-colors cursor-pointer"
+                >
+                  <Smartphone className="w-4 h-4 text-indigo-300" />
+                  Install app
+                </button>
+              )}
+
+              {isPwaInstalled && (
+                <div className="px-3 py-1.5 text-[11px] text-zinc-500 flex items-center gap-2">
+                  <Smartphone className="w-3.5 h-3.5" />
+                  Installed as app
+                </div>
+              )}
 
               <button
                 type="button"

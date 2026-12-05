@@ -14,6 +14,7 @@ import type {
   FolderItem,
   ImportedBookmarkEntry,
   SearchProvider,
+  WallpaperPreset,
 } from '../types';
 
 export function timestampToMillis(value: unknown, fallback = Date.now()): number {
@@ -51,6 +52,12 @@ export async function createDefaultUserProfile(uid: string): Promise<void> {
       manualLon: null,
       legacyMigrated: false,
       lastChromeSyncAt: null,
+      openLinksInNewTab: false,
+      saveRecentPrompts: false,
+      showWallpaperTuning: false,
+      wallpaperPreset: 'midnight',
+      glassOpacity: 72,
+      hiddenAiAgentIds: [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -69,6 +76,12 @@ export async function writeUserPreferences(
     showNotes: boolean;
     showSearch: boolean;
     searchProvider: SearchProvider;
+    openLinksInNewTab: boolean;
+    saveRecentPrompts: boolean;
+    showWallpaperTuning: boolean;
+    wallpaperPreset: WallpaperPreset;
+    glassOpacity: number;
+    hiddenAiAgentIds: string[];
   }>,
 ): Promise<void> {
   const path = `users/${uid}`;

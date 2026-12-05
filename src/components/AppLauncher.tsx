@@ -26,6 +26,7 @@ interface AppLauncherProps {
   googleApps: GoogleAppDef[];
   customApps: CustomAppItem[];
   loading: boolean;
+  openLinksInNewTab: boolean;
   onReorderGoogleApps: (orderedIds: string[]) => Promise<void>;
   onAddCustomApp: (input: { title: string; url: string }) => Promise<void>;
   onUpdateCustomApp: (id: string, input: { title: string; url: string }) => Promise<void>;
@@ -37,6 +38,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
   googleApps,
   customApps,
   loading,
+  openLinksInNewTab,
   onReorderGoogleApps,
   onAddCustomApp,
   onUpdateCustomApp,
@@ -157,7 +159,15 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
     pages[clampedActive]?.layer === 'custom' ? 'Custom apps' : 'Google apps';
 
   const gridColsClass =
-    grid.cols === 4 ? 'grid-cols-4' : grid.cols === 5 ? 'grid-cols-5' : 'grid-cols-6';
+    grid.cols === 4
+      ? 'grid-cols-4'
+      : grid.cols === 6
+        ? 'grid-cols-6'
+        : grid.cols === 8
+          ? 'grid-cols-8'
+          : grid.cols === 9
+            ? 'grid-cols-9'
+            : 'grid-cols-10';
 
   return (
     <section
@@ -165,11 +175,11 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
       aria-label="App launcher"
       tabIndex={0}
       onKeyDown={handleKeyDown}
-      className="group/launcher relative glass-surface rounded-3xl px-3 sm:px-5 pt-4 pb-3.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400"
+      className="group/launcher relative glass-surface rounded-2xl px-3 sm:px-5 pt-3 pb-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-400"
     >
-      <div className="flex items-center justify-between px-2 mb-2">
+      <div className="flex items-center justify-between px-1.5 mb-1.5">
         <div className="flex items-center gap-2 text-xs text-zinc-400">
-          <span className="font-medium text-zinc-200">{currentLayerLabel}</span>
+          <h2 className="font-display text-sm font-semibold text-zinc-100">{currentLayerLabel}</h2>
           <span aria-hidden="true">·</span>
           <span className="tabular-nums">
             Page {clampedActive + 1} of {pages.length}
@@ -232,9 +242,13 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                     items={page.googleItems.map((a) => `google:${a.id}`)}
                     strategy={rectSortingStrategy}
                   >
-                    <div className={`grid ${gridColsClass} gap-1.5 sm:gap-2`}>
+                    <div className={`grid ${gridColsClass} gap-1 sm:gap-1.5`}>
                       {page.googleItems.map((app) => (
-                        <GoogleAppTile key={app.id} app={app} />
+                        <GoogleAppTile
+                          key={app.id}
+                          app={app}
+                          openLinksInNewTab={openLinksInNewTab}
+                        />
                       ))}
                     </div>
                   </SortableContext>
@@ -243,11 +257,12 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                     items={page.customItems.map((a) => `custom:${a.id}`)}
                     strategy={rectSortingStrategy}
                   >
-                    <div className={`grid ${gridColsClass} gap-1.5 sm:gap-2`}>
+                    <div className={`grid ${gridColsClass} gap-1 sm:gap-1.5`}>
                       {page.customItems.map((app) => (
                         <CustomAppTile
                           key={app.id}
                           app={app}
+                          openLinksInNewTab={openLinksInNewTab}
                           onEdit={(item) => {
                             setEditingApp(item);
                             setModalOpen(true);
@@ -278,7 +293,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
       <div
         role="tablist"
         aria-label="Launcher pages"
-        className="flex items-center justify-center gap-2 pt-3"
+        className="flex items-center justify-center gap-2 pt-1.5"
       >
         {pages.map((page) => {
           const distance = Math.min(1, Math.abs(scrollProgress - page.pageIndex));

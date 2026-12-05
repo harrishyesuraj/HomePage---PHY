@@ -32,6 +32,12 @@
         "manualLon": { "type": "number" },
         "legacyMigrated": { "type": "boolean" },
         "lastChromeSyncAt": { "type": "string", "format": "date-time" },
+        "openLinksInNewTab": { "type": "boolean" },
+        "saveRecentPrompts": { "type": "boolean" },
+        "showWallpaperTuning": { "type": "boolean" },
+        "wallpaperPreset": { "type": "string", "enum": ["midnight", "aurora", "ocean", "ember", "graphite"], "maxLength": 20 },
+        "glassOpacity": { "type": "number" },
+        "hiddenAiAgentIds": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -173,6 +179,40 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "chunkIndex", "items", "updatedAt"]
+    },
+    "AiAgent": {
+      "title": "AiAgent",
+      "description": "User-added custom AI agent shortcut with optional new-chat URL and {query} prompt template.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "url": { "type": "string", "minLength": 8, "maxLength": 2048, "pattern": "^https?://.+" },
+        "newChatUrl": { "type": "string", "minLength": 8, "maxLength": 2048, "pattern": "^https?://.+" },
+        "promptUrlTemplate": { "type": "string", "maxLength": 2048 },
+        "iconUrl": { "type": "string", "maxLength": 2048 },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "deletedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "url", "newChatUrl", "promptUrlTemplate", "iconUrl", "order", "createdAt", "updatedAt", "deletedAt"]
+    },
+    "RecentPrompt": {
+      "title": "RecentPrompt",
+      "description": "Optional user prompt history saved only when saveRecentPrompts is enabled.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "agentId", "agentName", "prompt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -207,6 +247,14 @@
     "/users/{userId}/snapshots/{snapshotId}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/BookmarkSnapshotChunk" },
       "description": "Chunked flattened bookmark items (<=1000 per doc, under 1 MB limit) for users/{uid}/snapshots/latest."
+    },
+    "/users/{userId}/aiAgents/{agentId}": {
+      "schema": { "$ref": "#/entities/AiAgent" },
+      "description": "User-added custom AI agent shortcuts."
+    },
+    "/users/{userId}/recentPrompts/{promptId}": {
+      "schema": { "$ref": "#/entities/RecentPrompt" },
+      "description": "Optional recent AI prompts saved only when enabled in Settings."
     }
   }
 }

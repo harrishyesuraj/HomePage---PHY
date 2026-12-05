@@ -1,5 +1,6 @@
 export type AccentColor = 'indigo' | 'emerald' | 'violet' | 'rose' | 'amber' | 'sky';
 export type SearchProvider = 'google' | 'duckduckgo' | 'bing' | 'github';
+export type WallpaperPreset = 'midnight' | 'aurora' | 'ocean' | 'ember' | 'graphite';
 export type BookmarkSortMode = 'custom' | 'recent' | 'alpha';
 export type BookmarkSource = 'chrome' | 'local';
 export type BookmarkSourceFilter = 'all' | 'chrome' | 'local';
@@ -30,8 +31,72 @@ export interface UserProfile {
   manualLon?: number | null;
   legacyMigrated: boolean;
   lastChromeSyncAt: number | null;
+  openLinksInNewTab: boolean;
+  saveRecentPrompts: boolean;
+  showWallpaperTuning: boolean;
+  wallpaperPreset: WallpaperPreset;
+  glassOpacity: number;
+  hiddenAiAgentIds: string[];
   createdAt: number;
   updatedAt: number;
+}
+
+export interface BuiltInAiAgentDef {
+  id: string;
+  name: string;
+  url: string;
+  newChatUrl: string;
+  promptUrlTemplate: string; // empty string if prefill via URL is not supported
+  iconSrc: string;
+  invertOnDark?: boolean;
+}
+
+export interface CustomAiAgentItem {
+  id: string;
+  ownerId: string;
+  name: string;
+  url: string;
+  newChatUrl: string;
+  promptUrlTemplate: string;
+  iconUrl: string;
+  order: number;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+export interface AiAgentView {
+  id: string;
+  name: string;
+  url: string;
+  newChatUrl: string;
+  promptUrlTemplate: string;
+  supportsPrefill: boolean;
+  iconSrc: string;
+  invertOnDark?: boolean;
+  isBuiltIn: boolean;
+  customRecord?: CustomAiAgentItem;
+}
+
+export interface RecentPromptItem {
+  id: string;
+  ownerId: string;
+  agentId: string;
+  agentName: string;
+  prompt: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NoteItem {
+  id: string;
+  ownerId: string;
+  title: string;
+  content: string;
+  isPinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
 }
 
 export interface BookmarkItem {

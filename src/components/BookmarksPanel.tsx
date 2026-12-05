@@ -4,7 +4,6 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   EyeOff,
   Folder,
   FolderOpen,
@@ -30,10 +29,15 @@ import type {
 } from '../types';
 import { buildFolderOptions, flattenBookmarkTree } from '../utils/bookmarkTree';
 import { extractDomain } from '../utils/urlAndBookmarks';
+import { getExternalLinkAttrs } from '../utils/linkAttrs';
 import { patchLocalStore, readLocalStore } from '../lib/storage';
 import { resolveSiteFavicon } from '../lib/faviconClient';
 import { SiteFavicon } from './SiteFavicon';
 import { BookmarkFormModal } from './BookmarkFormModal';
+import {
+  BookmarkFolderColumn,
+  type BookmarkFolderGroupEntry,
+} from './BookmarkFolderColumn';
 
 interface BookmarksPanelProps {
   bookmarks: BookmarkItem[];
@@ -41,6 +45,7 @@ interface BookmarksPanelProps {
   folders: FolderItem[];
   loading: boolean;
   lastChromeSyncAt: number | null;
+  openLinksInNewTab: boolean;
   legacyBookmarks: ImportedBookmarkEntry[];
   showLegacyBanner: boolean;
   onImportLegacy: () => Promise<void>;
@@ -68,8 +73,20 @@ function formatLastSynced(ts: number | null): string {
   const d = new Date(ts);
   const sameDay = d.toDateString() === new Date().toDateString();
   return sameDay
-    ? `Last synced: ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-    : `Last synced: ${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    ? `Synced ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+    : `Synced ${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+}
+
+function sortBookmarkList(list: BookmarkItem[], mode: BookmarkSortMode): BookmarkItem[] {
+  const copy = [...list];
+  if (mode === 'alpha') {
+    copy.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
+  } else if (mode === 'recent') {
+    copy.sort((a, b) => b.createdAt - a.createdAt);
+  } else {
+    copy.sort((a, b) => a.order - b.order);
+  }
+  return copy;
 }
 
 export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
@@ -78,6 +95,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
   folders,
   loading,
   lastChromeSyncAt,
+  openLinksInNewTab,
   legacyBookmarks,
   showLegacyBanner,
   onImportLegacy,
@@ -114,26 +132,143 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [migratingLegacy, setMigratingLegacy] = useState(false);
+  const [isWideDesktop, setIsWideDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1280 : false,
+  );
 
   const listParentRef = useRef<HTMLDivElement>(null);
   const attemptedFaviconsRef = useRef<Set<string>>(new Set());
+  const linkAttrs = useMemo(() => getExternalLinkAttrs(openLinksInNewTab), [openLinksInNewTab]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const update = () => setIsWideDesktop(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
 
   const removedInChromeIds = useMemo(
     () => bookmarks.filter((b) => b.source === 'chrome' && b.removedInChrome).map((b) => b.id),
     [bookmarks],
   );
 
+  const filteredBookmarks = useMemo(() => {
+    const bySource =
+      sourceFilter === 'all' ? bookmarks : bookmarks.filter((b) => b.source === sourceFilter);
+    const q = search.trim().toLowerCase();
+    if (!q) return bySource;
+    return bySource.filter(
+      (b) => b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q),
+    );
+  }, [bookmarks, sourceFilter, search]);
+
+  // Multi-column folder groups for wide screens (>= 1280px)
+  const folderGroups = useMemo(() => {
+    const activeFolders = folders.filter((f) => f.deletedAt === null);
+    const folderIds = new Set(activeFolders.map((f) => f.id));
+    const childrenByParent = new Map<string, FolderItem[]>();
+    for (const f of activeFolders) {
+      const parentKey = f.parentId && folderIds.has(f.parentId) ? f.parentId : '';
+      const arr = childrenByParent.get(parentKey) ?? [];
+      arr.push(f);
+      childrenByParent.set(parentKey, arr);
+    }
+    for (const arr of childrenByParent.values()) {
+      arr.sort((a, b) =>
+        sortMode === 'alpha'
+          ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+          : a.order - b.order,
+      );
+    }
+
+    const bmByFolder = new Map<string, BookmarkItem[]>();
+    for (const bm of filteredBookmarks) {
+      const fid = bm.folderId && folderIds.has(bm.folderId) ? bm.folderId : '';
+      const arr = bmByFolder.get(fid) ?? [];
+      arr.push(bm);
+      bmByFolder.set(fid, arr);
+    }
+
+    const groups: Array<{
+      key: string;
+      folder: FolderItem | null;
+      title: string;
+      entries: BookmarkFolderGroupEntry[];
+      totalBookmarks: number;
+    }> = [];
+
+    const hasFilter = Boolean(search.trim()) || sourceFilter !== 'all';
+
+    // Top-level folders
+    for (const topFolder of childrenByParent.get('') ?? []) {
+      const entries: BookmarkFolderGroupEntry[] = [];
+      let totalBookmarks = 0;
+
+      const collect = (folderId: string, depth: number) => {
+        const direct = sortBookmarkList(bmByFolder.get(folderId) ?? [], sortMode);
+        for (const bm of direct) {
+          totalBookmarks++;
+          entries.push({ key: `bm:${bm.id}`, kind: 'bookmark', depth, bookmark: bm });
+        }
+        for (const child of childrenByParent.get(folderId) ?? []) {
+          const childBefore = entries.length;
+          entries.push({ key: `sf:${child.id}`, kind: 'subfolder', depth, folder: child });
+          const countBefore = totalBookmarks;
+          collect(child.id, depth + 1);
+          if (hasFilter && totalBookmarks === countBefore) {
+            entries.splice(childBefore, 1);
+          }
+        }
+      };
+
+      collect(topFolder.id, 0);
+      if (hasFilter && totalBookmarks === 0) continue;
+      groups.push({
+        key: topFolder.id,
+        folder: topFolder,
+        title: topFolder.name,
+        entries,
+        totalBookmarks,
+      });
+    }
+
+    // Unfiled root bookmarks
+    const rootBookmarks = sortBookmarkList(bmByFolder.get('') ?? [], sortMode);
+    if (rootBookmarks.length > 0) {
+      groups.unshift({
+        key: '__unfiled__',
+        folder: null,
+        title: groups.length > 0 ? 'Unfiled' : 'All bookmarks',
+        entries: rootBookmarks.map((bm) => ({
+          key: `bm:${bm.id}`,
+          kind: 'bookmark',
+          depth: 0,
+          bookmark: bm,
+        })),
+        totalBookmarks: rootBookmarks.length,
+      });
+    }
+
+    return groups;
+  }, [folders, filteredBookmarks, sortMode, search, sourceFilter]);
+
+  const useMultiColumn = isWideDesktop && folderGroups.length >= 2 && !search.trim();
+
+  // Single-column flattened rows for mobile/tablet/laptop or search mode
   const rows = useMemo(
     () =>
-      flattenBookmarkTree({
-        bookmarks,
-        folders,
-        collapsedIds,
-        searchQuery: search,
-        sortMode,
-        sourceFilter,
-      }),
-    [bookmarks, folders, collapsedIds, search, sortMode, sourceFilter],
+      useMultiColumn
+        ? []
+        : flattenBookmarkTree({
+            bookmarks,
+            folders,
+            collapsedIds,
+            searchQuery: search,
+            sortMode,
+            sourceFilter,
+          }),
+    [useMultiColumn, bookmarks, folders, collapsedIds, search, sortMode, sourceFilter],
   );
 
   const virtualizer = useVirtualizer({
@@ -142,24 +277,41 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
     estimateSize: (index) => {
       const r = rows[index];
       if (r?.kind === 'bookmark' && (r.bookmark.conflict || r.bookmark.removedInChrome)) {
-        return 64;
+        return 60;
       }
-      return 44;
+      return 40;
     },
     overscan: 12,
   });
 
+  // Resolve missing favicons gradually in the background
   const virtualItems = virtualizer.getVirtualItems();
   useEffect(() => {
     let active = true;
     const toResolve: BookmarkItem[] = [];
-    for (const v of virtualItems) {
-      const row = rows[v.index];
-      if (row?.kind === 'bookmark' && !row.bookmark.faviconUrl) {
-        if (!attemptedFaviconsRef.current.has(row.bookmark.id)) {
-          attemptedFaviconsRef.current.add(row.bookmark.id);
-          toResolve.push(row.bookmark);
-          if (toResolve.length >= 4) break;
+    if (useMultiColumn) {
+      for (const g of folderGroups) {
+        if (collapsedIds.has(g.key)) continue;
+        for (const e of g.entries) {
+          if (e.kind === 'bookmark' && e.bookmark && !e.bookmark.faviconUrl) {
+            if (!attemptedFaviconsRef.current.has(e.bookmark.id)) {
+              attemptedFaviconsRef.current.add(e.bookmark.id);
+              toResolve.push(e.bookmark);
+              if (toResolve.length >= 4) break;
+            }
+          }
+        }
+        if (toResolve.length >= 4) break;
+      }
+    } else {
+      for (const v of virtualItems) {
+        const row = rows[v.index];
+        if (row?.kind === 'bookmark' && !row.bookmark.faviconUrl) {
+          if (!attemptedFaviconsRef.current.has(row.bookmark.id)) {
+            attemptedFaviconsRef.current.add(row.bookmark.id);
+            toResolve.push(row.bookmark);
+            if (toResolve.length >= 4) break;
+          }
         }
       }
     }
@@ -178,7 +330,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
     return () => {
       active = false;
     };
-  }, [virtualItems, rows, onUpdateBookmark]);
+  }, [useMultiColumn, folderGroups, collapsedIds, virtualItems, rows, onUpdateBookmark]);
 
   const toggleFolder = (id: string) => {
     setCollapsedIds((prev) => {
@@ -230,15 +382,16 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
   };
 
   const folderOptions = useMemo(() => buildFolderOptions(folders), [folders]);
+  const isEmpty = useMultiColumn ? folderGroups.length === 0 : rows.length === 0;
 
   return (
     <section
       aria-label="Synced bookmarks"
-      className="glass-surface rounded-3xl p-4 sm:p-6 space-y-4"
+      className="glass-surface rounded-2xl p-4 sm:p-5 space-y-3"
     >
       {/* One-time legacy localStorage import banner */}
       {showLegacyBanner && legacyBookmarks.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-indigo-500/10 border border-indigo-400/25 px-4 py-3 text-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl bg-indigo-500/10 border border-indigo-400/25 px-3.5 py-2.5 text-xs">
           <div className="text-zinc-200 leading-relaxed">
             Found <strong className="tabular-nums">{legacyBookmarks.length}</strong> bookmark
             {legacyBookmarks.length === 1 ? '' : 's'} saved in this browser from an older version.
@@ -255,7 +408,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                   setMigratingLegacy(false);
                 }
               }}
-              className="px-3 py-1.5 rounded-lg bg-zinc-100 text-zinc-950 font-medium hover:bg-white cursor-pointer disabled:opacity-50"
+              className="px-3 py-1 rounded-lg bg-zinc-100 text-zinc-950 font-medium hover:bg-white cursor-pointer disabled:opacity-50"
             >
               {migratingLegacy ? 'Importing…' : 'Import from old version'}
             </button>
@@ -263,7 +416,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
               type="button"
               onClick={onDismissLegacy}
               aria-label="Dismiss legacy import"
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -271,30 +424,39 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
         </div>
       )}
 
-      {/* Header row with Sync from Chrome button + Last synced label */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-0.5">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <h2 className="font-display text-base font-semibold text-zinc-100">Bookmarks</h2>
-            <span className="text-xs text-zinc-500 tabular-nums">
-              · {bookmarks.length} link{bookmarks.length === 1 ? '' : 's'}
-              {folders.length > 0
-                ? ` · ${folders.length} folder${folders.length === 1 ? '' : 's'}`
-                : ''}
-              {' · '}
-              {formatLastSynced(lastChromeSyncAt)}
-            </span>
-          </div>
-          <p className="text-[11px] text-zinc-500">
-            Your dashboard is a copy. Changes here do not affect Chrome.
-          </p>
+      {/* Compact single-line header */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+          <h2 className="font-display text-sm font-semibold text-zinc-100">Bookmarks</h2>
+          <span className="text-xs text-zinc-500 tabular-nums">
+            · {bookmarks.length} link{bookmarks.length === 1 ? '' : 's'}
+            {folders.length > 0
+              ? ` · ${folders.length} folder${folders.length === 1 ? '' : 's'}`
+              : ''}
+            {' · '}
+            {formatLastSynced(lastChromeSyncAt)}
+          </span>
+          <span className="hidden lg:inline text-[11px] text-zinc-500">
+            · Your dashboard is a copy. Changes here do not affect Chrome.
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {dismissedChromeCount > 0 && (
+            <button
+              type="button"
+              onClick={onOpenHiddenChrome}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors cursor-pointer tabular-nums"
+            >
+              <EyeOff className="w-3 h-3" />
+              Hidden ({dismissedChromeCount})
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenChromeSync}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-zinc-100 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-zinc-100 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Sync from Chrome
@@ -320,7 +482,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
             type="button"
             onClick={() => setNewFolderOpen((v) => !v)}
             aria-label="New folder"
-            className="p-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
           >
             <FolderPlus className="w-4 h-4" />
           </button>
@@ -331,7 +493,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
               setEditingBm(null);
               setFormOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             Add
@@ -341,7 +503,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
             type="button"
             onClick={onOpenSettings}
             aria-label="Bookmark settings and import/export"
-            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -350,7 +512,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
 
       {/* Removed-in-Chrome bulk notice */}
       {removedInChromeIds.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.04] border border-white/[0.09] px-3.5 py-2 text-xs text-zinc-300">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.04] border border-white/[0.09] px-3 py-1.5 text-xs text-zinc-300">
           <span className="tabular-nums">
             {removedInChromeIds.length} bookmark{removedInChromeIds.length === 1 ? ' is' : 's are'}{' '}
             no longer in Chrome.
@@ -375,11 +537,11 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
             placeholder="New folder name…"
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}
-            className="glass-input flex-1 rounded-xl px-3.5 py-2 text-sm text-zinc-100 placeholder:text-zinc-500"
+            className="glass-input flex-1 rounded-xl px-3 py-1.5 text-sm text-zinc-100 placeholder:text-zinc-500"
           />
           <button
             type="submit"
-            className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/20 text-xs font-medium text-zinc-100 cursor-pointer"
+            className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/20 text-xs font-medium text-zinc-100 cursor-pointer"
           >
             Create
           </button>
@@ -389,57 +551,28 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
               setNewFolderOpen(false);
               setNewFolderName('');
             }}
-            className="p-2 rounded-xl text-zinc-400 hover:text-white cursor-pointer"
+            className="p-1.5 rounded-xl text-zinc-400 hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </form>
       )}
 
-      {/* Search, source filter (All / From Chrome / Added here), Hidden count & sort */}
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter bookmarks or folders…"
-              aria-label="Search bookmarks"
-              className="glass-input w-full rounded-xl pl-9 pr-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500"
-            />
-          </div>
-
-          <div
-            role="group"
-            aria-label="Sort bookmarks"
-            className="inline-flex items-center p-1 rounded-xl bg-white/[0.04] border border-white/[0.08] shrink-0"
-          >
-            {(
-              [
-                { id: 'custom', label: 'Custom' },
-                { id: 'recent', label: 'Recent' },
-                { id: 'alpha', label: 'A–Z' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => changeSort(opt.id)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  sortMode === opt.id
-                    ? 'bg-white/[0.14] text-zinc-100'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+      {/* Unified single-row toolbar on desktop: search + source filter + sort */}
+      <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2">
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter bookmarks or folders…"
+            aria-label="Search bookmarks"
+            className="glass-input w-full rounded-xl pl-8 pr-3 py-1.5 text-sm text-zinc-100 placeholder:text-zinc-500"
+          />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between md:justify-end gap-2 shrink-0">
           <div
             role="group"
             aria-label="Filter bookmark source"
@@ -467,22 +600,38 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
             ))}
           </div>
 
-          {dismissedChromeCount > 0 && (
-            <button
-              type="button"
-              onClick={onOpenHiddenChrome}
-              className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer tabular-nums"
-            >
-              <EyeOff className="w-3.5 h-3.5" />
-              Hidden from Chrome ({dismissedChromeCount})
-            </button>
-          )}
+          <div
+            role="group"
+            aria-label="Sort bookmarks"
+            className="inline-flex items-center p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.07]"
+          >
+            {(
+              [
+                { id: 'custom', label: 'Custom' },
+                { id: 'recent', label: 'Recent' },
+                { id: 'alpha', label: 'A–Z' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => changeSort(opt.id)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  sortMode === opt.id
+                    ? 'bg-white/[0.13] text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       {/* Multi-select bulk actions */}
       {selectMode && selectedIds.size > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.06] border border-white/[0.12] px-3.5 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.06] border border-white/[0.12] px-3 py-1.5 text-xs">
           <span className="text-zinc-200 font-medium tabular-nums">
             {selectedIds.size} selected
           </span>
@@ -491,7 +640,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
               aria-label="Target folder for move"
               value={bulkMoveTarget}
               onChange={(e) => setBulkMoveTarget(e.target.value)}
-              className="glass-input rounded-lg px-2.5 py-1 text-xs text-zinc-100 bg-zinc-950"
+              className="glass-input rounded-lg px-2 py-1 text-xs text-zinc-100 bg-zinc-950"
             >
               <option value="">Unfiled (Root)</option>
               {folderOptions.map((opt) => (
@@ -519,15 +668,15 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
         </div>
       )}
 
-      {/* Virtualized collapsible folder list */}
+      {/* Bookmarks body */}
       {loading ? (
-        <div className="space-y-2 py-2">
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 pt-1">
           {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="h-11 rounded-xl bg-white/[0.04] animate-pulse" />
+            <div key={i} className="h-9 rounded-lg bg-white/[0.04] animate-pulse" />
           ))}
         </div>
-      ) : rows.length === 0 ? (
-        <div className="py-12 text-center space-y-3">
+      ) : isEmpty ? (
+        <div className="py-10 text-center space-y-2.5">
           <p className="text-sm text-zinc-300">
             {search || sourceFilter !== 'all'
               ? 'No bookmarks match your current filter.'
@@ -539,7 +688,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
               : 'Add a local bookmark, sync a one-way copy from Chrome, or import an HTML/JSON file.'}
           </p>
           {!search && sourceFilter === 'all' && (
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1.5">
               <button
                 type="button"
                 onClick={onOpenChromeSync}
@@ -559,10 +708,51 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
             </div>
           )}
         </div>
+      ) : useMultiColumn ? (
+        /* Wide desktop (>=1280px): 3 columns (4 at >=1700px), hairline-separated groups without nested boxes */
+        <div className="grid grid-cols-3 min-[1700px]:grid-cols-4 gap-x-6 gap-y-4">
+          {folderGroups.map((group) => (
+            <BookmarkFolderColumn
+              key={group.key}
+              groupKey={group.key}
+              folder={group.folder}
+              title={group.title}
+              entries={group.entries}
+              totalBookmarks={group.totalBookmarks}
+              collapsed={collapsedIds.has(group.key)}
+              selectMode={selectMode}
+              selectedIds={selectedIds}
+              openLinksInNewTab={openLinksInNewTab}
+              renamingFolderId={renamingFolderId}
+              renameValue={renameValue}
+              onRenameValueChange={setRenameValue}
+              onStartRenameFolder={(f) => {
+                setRenamingFolderId(f.id);
+                setRenameValue(f.name);
+              }}
+              onCommitRenameFolder={async (id, name) => {
+                await onRenameFolder(id, name);
+                setRenamingFolderId(null);
+              }}
+              onCancelRenameFolder={() => setRenamingFolderId(null)}
+              onDeleteFolder={onSoftDeleteFolder}
+              onToggleCollapse={toggleFolder}
+              onToggleSelect={toggleSelect}
+              onEditBookmark={(bm) => {
+                setEditingBm(bm);
+                setFormOpen(true);
+              }}
+              onDeleteBookmark={(id) => onSoftDeleteBookmarks([id])}
+              onResetBookmarkToChrome={onResetBookmarkToChrome}
+              onResolveBookmarkConflict={onResolveBookmarkConflict}
+            />
+          ))}
+        </div>
       ) : (
+        /* Single-column virtualized list (<1280px, flat bookmarks, or active search) */
         <div
           ref={listParentRef}
-          className="max-h-[58vh] min-h-[160px] overflow-y-auto scrollbar-thin border-t border-white/[0.07] pt-1"
+          className="max-h-[54vh] min-h-[140px] overflow-y-auto overflow-x-hidden scrollbar-thin border-t border-white/[0.07] pt-1"
         >
           <div
             style={{
@@ -574,7 +764,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
             {virtualItems.map((vItem) => {
               const row = rows[vItem.index];
               if (!row) return null;
-              const indentPx = Math.min(row.depth, 5) * 20;
+              const indentPx = Math.min(row.depth, 5) * 18;
 
               return (
                 <div
@@ -588,10 +778,10 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                     transform: `translateY(${vItem.start}px)`,
                     paddingLeft: `${indentPx}px`,
                   }}
-                  className="flex items-center"
+                  className="flex items-center overflow-hidden"
                 >
                   {row.kind === 'folder' ? (
-                    <div className="group w-full h-10 flex items-center justify-between gap-2 px-2 rounded-xl hover:bg-white/[0.05] transition-colors">
+                    <div className="group w-full h-9 flex items-center justify-between gap-2 px-2 rounded-lg hover:bg-white/[0.05] transition-colors">
                       {renamingFolderId === row.folder.id ? (
                         <form
                           className="flex-1 flex items-center gap-2"
@@ -616,17 +806,17 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                           type="button"
                           onClick={() => toggleFolder(row.folder.id)}
                           aria-expanded={!row.collapsed}
-                          className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-zinc-300 rounded-lg py-1"
+                          className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-zinc-300 rounded-lg py-0.5"
                         >
                           {row.collapsed ? (
-                            <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+                            <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                           ) : (
-                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                           )}
                           {row.collapsed ? (
-                            <Folder className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <Folder className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                           ) : (
-                            <FolderOpen className="w-4 h-4 text-zinc-200 shrink-0" />
+                            <FolderOpen className="w-3.5 h-3.5 text-zinc-200 shrink-0" />
                           )}
                           <span className="text-sm font-medium text-zinc-100 truncate">
                             {row.folder.name}
@@ -637,7 +827,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                         </button>
                       )}
 
-                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity shrink-0">
+                      <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
                         <button
                           type="button"
                           aria-label={`Rename folder ${row.folder.name}`}
@@ -660,7 +850,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <div className="group w-full flex flex-col justify-center px-2 py-1 rounded-xl hover:bg-white/[0.05] transition-colors">
+                    <div className="group w-full flex flex-col justify-center px-2 py-0.5 rounded-lg hover:bg-white/[0.05] transition-colors min-w-0">
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <div className="flex-1 min-w-0 flex items-center gap-2.5">
                           {selectMode && (
@@ -687,8 +877,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                           />
                           <a
                             href={row.bookmark.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            {...linkAttrs}
                             onClick={(e) => {
                               if (selectMode) {
                                 e.preventDefault();
@@ -703,13 +892,9 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                             {row.bookmark.source === 'chrome' && (
                               <img
                                 src="/icons/google/chrome.svg"
-                                alt="From Chrome"
-                                title={
-                                  row.bookmark.userModified
-                                    ? 'Copied from Chrome (edited here)'
-                                    : 'Copied from Chrome'
-                                }
-                                className="w-3 h-3 opacity-60 shrink-0"
+                                alt=""
+                                aria-hidden="true"
+                                className="w-3 h-3 opacity-55 shrink-0"
                               />
                             )}
                             <span className="hidden sm:inline text-xs text-zinc-500 truncate">
@@ -720,14 +905,13 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                         </div>
 
                         {!selectMode && (
-                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity shrink-0">
+                          <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
                             {row.bookmark.source === 'chrome' &&
                               row.bookmark.userModified &&
                               row.bookmark.base &&
                               !row.bookmark.conflict && (
                                 <button
                                   type="button"
-                                  title="Reset to Chrome version"
                                   aria-label={`Reset ${row.bookmark.title} to Chrome version`}
                                   onClick={() => onResetBookmarkToChrome(row.bookmark.id)}
                                   className="p-1.5 rounded-lg text-zinc-400 hover:text-sky-300 hover:bg-white/10 cursor-pointer"
@@ -735,15 +919,6 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                                   <RotateCcw className="w-3.5 h-3.5" />
                                 </button>
                               )}
-                            <a
-                              href={row.bookmark.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              aria-label={`Open ${row.bookmark.title} in new tab`}
-                              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
                             <button
                               type="button"
                               aria-label={`Edit ${row.bookmark.title}`}

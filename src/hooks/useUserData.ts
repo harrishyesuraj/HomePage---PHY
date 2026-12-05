@@ -45,6 +45,7 @@ import type {
   ImportedBookmarkEntry,
   SearchProvider,
   UserProfile,
+  WallpaperPreset,
 } from '../types';
 
 const MAX_SYNC_DOCS = 5000;
@@ -125,11 +126,18 @@ export function useUserData(uid: string | null, authReady: boolean) {
             manualLon: null,
             legacyMigrated: false,
             lastChromeSyncAt: null,
+            openLinksInNewTab: false,
+            saveRecentPrompts: false,
+            showWallpaperTuning: false,
+            wallpaperPreset: 'midnight',
+            glassOpacity: 72,
+            hiddenAiAgentIds: [],
             createdAt: Date.now(),
             updatedAt: Date.now(),
           });
         } else {
           const d = snap.data();
+          const rawOpacity = typeof d.glassOpacity === 'number' ? d.glassOpacity : 72;
           setProfile({
             uid: String(d.uid ?? uid),
             accentColor: (d.accentColor as AccentColor) ?? 'indigo',
@@ -147,6 +155,18 @@ export function useUserData(uid: string | null, authReady: boolean) {
             manualLon: typeof d.manualLon === 'number' ? d.manualLon : null,
             legacyMigrated: Boolean(d.legacyMigrated ?? false),
             lastChromeSyncAt: timestampOrNullToMillis(d.lastChromeSyncAt),
+            openLinksInNewTab: Boolean(d.openLinksInNewTab ?? false),
+            saveRecentPrompts: Boolean(d.saveRecentPrompts ?? false),
+            showWallpaperTuning: Boolean(d.showWallpaperTuning ?? false),
+            wallpaperPreset: (['midnight', 'aurora', 'ocean', 'ember', 'graphite'].includes(
+              String(d.wallpaperPreset),
+            )
+              ? (d.wallpaperPreset as WallpaperPreset)
+              : 'midnight'),
+            glassOpacity: Math.min(95, Math.max(40, rawOpacity)),
+            hiddenAiAgentIds: Array.isArray(d.hiddenAiAgentIds)
+              ? d.hiddenAiAgentIds.filter((x): x is string => typeof x === 'string')
+              : [],
             createdAt: timestampToMillis(d.createdAt),
             updatedAt: timestampToMillis(d.updatedAt),
           });

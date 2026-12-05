@@ -18,9 +18,60 @@ export interface AuthErrorState {
   unauthorizedDomain?: string;
 }
 
+export interface CachedUserHint {
+  uid: string;
+  displayName: string | null;
+  email: string | null;
+  photoURL: string | null;
+}
+
+const AUTH_HINT_KEY = 'bd_auth_hint_v1';
+
+function readCachedUserHint(): CachedUserHint | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(AUTH_HINT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedUserHint>;
+    if (typeof parsed.uid === 'string' && parsed.uid.length > 0) {
+      return {
+        uid: parsed.uid,
+        displayName: typeof parsed.displayName === 'string' ? parsed.displayName : null,
+        email: typeof parsed.email === 'string' ? parsed.email : null,
+        photoURL: typeof parsed.photoURL === 'string' ? parsed.photoURL : null,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function writeCachedUserHint(user: User | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!user) {
+      window.localStorage.removeItem(AUTH_HINT_KEY);
+      return;
+    }
+    const hint: CachedUserHint = {
+      uid: user.uid,
+      displayName: user.displayName,
+      email: user.email,
+      photoURL: user.photoURL,
+    };
+    window.localStorage.setItem(AUTH_HINT_KEY, JSON.stringify(hint));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function useAuth() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(() => auth.currentUser);
+  const [cachedHint, setCachedHint] = useState<CachedUserHint | null>(() =>
+    auth.currentUser ? null : readCachedUserHint(),
+  );
+  const [authReady, setAuthReady] = useState<boolean>(() => Boolean(auth.currentUser));
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<AuthErrorState | null>(null);
 
@@ -29,6 +80,10 @@ export function useAuth() {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
+      writeCachedUserHint(nextUser);
+      if (!nextUser) {
+        setCachedHint(null);
+      }
     });
     return unsubscribe;
   }, []);
@@ -75,11 +130,17 @@ export function useAuth() {
   }, []);
 
   const signOutUser = useCallback(async () => {
+    writeCachedUserHint(null);
+    setCachedHint(null);
     await signOut(auth);
   }, []);
 
+  // Expose optimistic user identity during instant back-navigation while Firebase confirms session
+  const displayUser: CachedUserHint | User | null = user ?? (!authReady ? cachedHint : null);
+
   return {
     user,
+    displayUser,
     authReady,
     signingIn,
     authError,

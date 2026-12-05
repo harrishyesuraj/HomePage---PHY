@@ -6,19 +6,25 @@ export interface LauncherGridMetrics {
 
 /**
  * Computes responsive grid dimensions from container width.
- * Mobile: 4 cols x 2 rows (8/page)
- * Tablet: 5 cols x 2 rows (10/page)
- * Desktop: 6 cols x 2 rows (12/page)
+ * Mobile (<640px): 4 cols x 2 rows (8/page)
+ * Tablet (640–959px): 6 cols x 2 rows (12/page)
+ * Desktop (960–1179px): 8 cols x 2 rows (16/page)
+ * Wide desktop (1180–1379px): 9 cols x 2 rows (18/page)
+ * Ultra-wide (>=1380px): 10 cols x 2 rows (20/page)
  */
 export function computeLauncherGrid(containerWidth: number): LauncherGridMetrics {
   const rows = 2;
-  let cols = 6;
-  if (containerWidth < 520) {
+  let cols = 8;
+  if (containerWidth < 640) {
     cols = 4;
-  } else if (containerWidth < 780) {
-    cols = 5;
-  } else {
+  } else if (containerWidth < 960) {
     cols = 6;
+  } else if (containerWidth < 1180) {
+    cols = 8;
+  } else if (containerWidth < 1380) {
+    cols = 9;
+  } else {
+    cols = 10;
   }
   return { cols, rows, perPage: cols * rows };
 }

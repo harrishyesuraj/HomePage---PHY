@@ -3,16 +3,18 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import type { CustomAppItem, GoogleAppDef } from '../types';
+import { getExternalLinkAttrs } from '../utils/linkAttrs';
 import { SiteFavicon } from './SiteFavicon';
 
 interface GoogleTileProps {
   app: GoogleAppDef;
+  openLinksInNewTab: boolean;
 }
 
 /**
  * Locked Google app tile: official local icon, drag-reorderable, no delete/rename/hide controls.
  */
-export const GoogleAppTile: React.FC<GoogleTileProps> = ({ app }) => {
+export const GoogleAppTile: React.FC<GoogleTileProps> = ({ app, openLinksInNewTab }) => {
   const {
     attributes,
     listeners,
@@ -27,6 +29,8 @@ export const GoogleAppTile: React.FC<GoogleTileProps> = ({ app }) => {
     transition,
   };
 
+  const linkAttrs = getExternalLinkAttrs(openLinksInNewTab);
+
   return (
     <div
       ref={setNodeRef}
@@ -37,23 +41,22 @@ export const GoogleAppTile: React.FC<GoogleTileProps> = ({ app }) => {
     >
       <a
         href={app.url}
-        target="_blank"
-        rel="noopener noreferrer"
+        {...linkAttrs}
         draggable={false}
         onClick={(e) => {
           if (isDragging) e.preventDefault();
         }}
-        className="w-full min-h-[84px] sm:min-h-[92px] flex flex-col items-center justify-center gap-2 rounded-2xl p-2 hover:bg-white/[0.06] active:scale-[0.97] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-100 select-none"
+        className="w-full min-h-[72px] sm:min-h-[78px] flex flex-col items-center justify-center gap-1.5 rounded-2xl px-1.5 py-2 hover:bg-white/[0.06] active:scale-[0.97] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-100 select-none"
       >
-        <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center p-2 group-hover:border-white/[0.16] transition-colors">
+        <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/[0.05] flex items-center justify-center p-1.5 group-hover:bg-white/[0.09] transition-colors">
           <img
             src={app.iconSrc}
             alt={app.title}
             draggable={false}
-            className="w-7 h-7 sm:w-8 sm:h-8 object-contain pointer-events-none"
+            className="w-7 h-7 object-contain pointer-events-none"
           />
         </div>
-        <span className="text-xs text-zinc-200 font-medium truncate max-w-full px-1 leading-tight">
+        <span className="text-[11.5px] text-zinc-200 font-medium truncate max-w-full px-0.5 leading-tight">
           {app.title}
         </span>
       </a>
@@ -63,11 +66,17 @@ export const GoogleAppTile: React.FC<GoogleTileProps> = ({ app }) => {
 
 interface CustomTileProps {
   app: CustomAppItem;
+  openLinksInNewTab: boolean;
   onEdit: (app: CustomAppItem) => void;
   onDelete: (app: CustomAppItem) => void;
 }
 
-export const CustomAppTile: React.FC<CustomTileProps> = ({ app, onEdit, onDelete }) => {
+export const CustomAppTile: React.FC<CustomTileProps> = ({
+  app,
+  openLinksInNewTab,
+  onEdit,
+  onDelete,
+}) => {
   const {
     attributes,
     listeners,
@@ -82,6 +91,8 @@ export const CustomAppTile: React.FC<CustomTileProps> = ({ app, onEdit, onDelete
     transition,
   };
 
+  const linkAttrs = getExternalLinkAttrs(openLinksInNewTab);
+
   return (
     <div
       ref={setNodeRef}
@@ -91,31 +102,30 @@ export const CustomAppTile: React.FC<CustomTileProps> = ({ app, onEdit, onDelete
       <div className="w-full" {...attributes} {...listeners}>
         <a
           href={app.url}
-          target="_blank"
-          rel="noopener noreferrer"
+          {...linkAttrs}
           draggable={false}
           onClick={(e) => {
             if (isDragging) e.preventDefault();
           }}
-          className="w-full min-h-[84px] sm:min-h-[92px] flex flex-col items-center justify-center gap-2 rounded-2xl p-2 hover:bg-white/[0.06] active:scale-[0.97] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-100 select-none"
+          className="w-full min-h-[72px] sm:min-h-[78px] flex flex-col items-center justify-center gap-1.5 rounded-2xl px-1.5 py-2 hover:bg-white/[0.06] active:scale-[0.97] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-100 select-none"
         >
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-white/[0.06] border border-white/[0.08] flex items-center justify-center p-2 group-hover:border-white/[0.16] transition-colors">
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/[0.05] flex items-center justify-center p-1.5 group-hover:bg-white/[0.09] transition-colors">
             <SiteFavicon
               title={app.title}
               url={app.url}
               iconUrl={app.iconUrl}
-              sizeClass="w-7 h-7 sm:w-8 sm:h-8"
+              sizeClass="w-7 h-7"
               textClass="text-sm"
               roundedClass="rounded-lg"
             />
           </div>
-          <span className="text-xs text-zinc-200 font-medium truncate max-w-full px-1 leading-tight">
+          <span className="text-[11.5px] text-zinc-200 font-medium truncate max-w-full px-0.5 leading-tight">
             {app.title}
           </span>
         </a>
       </div>
 
-      <div className="absolute top-1 right-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+      <div className="absolute top-0.5 right-0.5 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
         <button
           type="button"
           onClick={(e) => {
@@ -123,9 +133,9 @@ export const CustomAppTile: React.FC<CustomTileProps> = ({ app, onEdit, onDelete
             onEdit(app);
           }}
           aria-label={`Edit ${app.title}`}
-          className="w-6 h-6 rounded-lg bg-zinc-900/90 border border-white/15 text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
+          className="w-5 h-5 rounded-md bg-zinc-900/95 border border-white/15 text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer"
         >
-          <Pencil className="w-3 h-3" />
+          <Pencil className="w-2.5 h-2.5" />
         </button>
         <button
           type="button"
@@ -134,9 +144,9 @@ export const CustomAppTile: React.FC<CustomTileProps> = ({ app, onEdit, onDelete
             onDelete(app);
           }}
           aria-label={`Remove ${app.title}`}
-          className="w-6 h-6 rounded-lg bg-zinc-900/90 border border-white/15 text-zinc-300 hover:text-rose-300 flex items-center justify-center cursor-pointer"
+          className="w-5 h-5 rounded-md bg-zinc-900/95 border border-white/15 text-zinc-300 hover:text-rose-300 flex items-center justify-center cursor-pointer"
         >
-          <Trash2 className="w-3 h-3" />
+          <Trash2 className="w-2.5 h-2.5" />
         </button>
       </div>
     </div>
@@ -149,12 +159,12 @@ export const AddCustomAppTile: React.FC<{ onClick: () => void }> = ({ onClick })
       type="button"
       onClick={onClick}
       aria-label="Add custom app"
-      className="w-full min-h-[84px] sm:min-h-[92px] flex flex-col items-center justify-center gap-2 rounded-2xl p-2 hover:bg-white/[0.06] active:scale-[0.97] transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-100"
+      className="w-full min-h-[72px] sm:min-h-[78px] flex flex-col items-center justify-center gap-1.5 rounded-2xl px-1.5 py-2 hover:bg-white/[0.06] active:scale-[0.97] transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-100"
     >
-      <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl border border-dashed border-white/25 hover:border-white/45 flex items-center justify-center text-zinc-300 transition-colors">
-        <Plus className="w-5 h-5" />
+      <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl border border-dashed border-white/25 hover:border-white/45 flex items-center justify-center text-zinc-300 transition-colors">
+        <Plus className="w-4 h-4" />
       </div>
-      <span className="text-xs text-zinc-400 font-medium leading-tight">Add app</span>
+      <span className="text-[11.5px] text-zinc-400 font-medium leading-tight">Add app</span>
     </button>
   </div>
 );

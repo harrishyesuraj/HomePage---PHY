@@ -102,7 +102,9 @@ service cloud.firestore {
           'uid', 'accentColor', 'useCelsius', 'showClock', 'showGreeting',
           'showNotes', 'showSearch', 'searchProvider', 'googleAppOrder',
           'manualCity', 'manualLat', 'manualLon', 'legacyMigrated',
-          'lastChromeSyncAt', 'createdAt', 'updatedAt'
+          'lastChromeSyncAt', 'openLinksInNewTab', 'saveRecentPrompts',
+          'showWallpaperTuning', 'wallpaperPreset', 'glassOpacity', 'hiddenAiAgentIds',
+          'createdAt', 'updatedAt'
         ])
         && data.uid == userId
         && data.uid == request.auth.uid
@@ -124,6 +126,12 @@ service cloud.firestore {
         && (!('manualLon' in data) || data.manualLon == null || (data.manualLon is number && data.manualLon >= -180 && data.manualLon <= 180))
         && data.legacyMigrated is bool
         && (!('lastChromeSyncAt' in data) || isValidTimestampOrNull(data.lastChromeSyncAt))
+        && (!('openLinksInNewTab' in data) || data.openLinksInNewTab is bool)
+        && (!('saveRecentPrompts' in data) || data.saveRecentPrompts is bool)
+        && (!('showWallpaperTuning' in data) || data.showWallpaperTuning is bool)
+        && (!('wallpaperPreset' in data) || (data.wallpaperPreset is string && data.wallpaperPreset.size() <= 20 && data.wallpaperPreset in ['midnight', 'aurora', 'ocean', 'ember', 'graphite']))
+        && (!('glassOpacity' in data) || (data.glassOpacity is number && data.glassOpacity >= 40 && data.glassOpacity <= 95))
+        && (!('hiddenAiAgentIds' in data) || (data.hiddenAiAgentIds is list && data.hiddenAiAgentIds.size() <= 30 && (data.hiddenAiAgentIds.size() == 0 || (data.hiddenAiAgentIds[0] is string && data.hiddenAiAgentIds[0].size() <= 60))))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -300,6 +308,49 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAiAgent(data, userId, agentId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'url', 'newChatUrl', 'promptUrlTemplate',
+          'iconUrl', 'order', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'url', 'newChatUrl', 'promptUrlTemplate',
+          'iconUrl', 'order', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.id == agentId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidHttpUrl(data.url)
+        && isValidHttpUrl(data.newChatUrl)
+        && data.promptUrlTemplate is string && data.promptUrlTemplate.size() <= 2048
+        && (data.promptUrlTemplate == '' || data.promptUrlTemplate.matches('^https?://.+'))
+        && isValidOptionalUrl(data.iconUrl)
+        && data.order is number && data.order >= 0 && data.order <= 10000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidTimestampOrNull(data.deletedAt);
+    }
+
+    function isValidRecentPrompt(data, userId, promptId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'agentId', 'agentName', 'prompt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'agentId', 'agentName', 'prompt', 'createdAt', 'updatedAt'
+        ])
+        && data.id == promptId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.agentId is string && data.agentId.size() >= 1 && data.agentId.size() <= 128
+        && data.agentName is string && data.agentName.size() >= 1 && data.agentName.size() <= 80
+        && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 4000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================
     // USER PROFILE & SETTINGS: /users/{userId}
     // =========================================================
@@ -322,7 +373,9 @@ service cloud.firestore {
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
             'accentColor', 'useCelsius', 'showClock', 'showGreeting',
-            'showNotes', 'showSearch', 'searchProvider', 'updatedAt'
+            'showNotes', 'showSearch', 'searchProvider',
+            'openLinksInNewTab', 'saveRecentPrompts', 'showWallpaperTuning',
+            'wallpaperPreset', 'glassOpacity', 'hiddenAiAgentIds', 'updatedAt'
           ])
           || incoming().diff(existing()).affectedKeys().hasOnly(['googleAppOrder', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['manualCity', 'manualLat', 'manualLon', 'updatedAt'])
@@ -575,6 +628,59 @@ service cloud.firestore {
             && snapshotId == 'latest'
             && chunkId.matches('^chunk_[0-9]+$');
         }
+      }
+
+      // =========================================================
+      // CUSTOM AI AGENTS: /users/{userId}/aiAgents/{agentId}
+      // =========================================================
+      match /aiAgents/{agentId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(agentId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(agentId)
+          && isValidAiAgent(incoming(), userId, agentId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().deletedAt == null;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(agentId)
+          && isValidAiAgent(incoming(), userId, agentId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().deletedAt == existing().deletedAt
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'url', 'newChatUrl', 'promptUrlTemplate', 'iconUrl', 'order', 'updatedAt'
+              ]))
+            || (incoming().deletedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt', 'updatedAt']))
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(agentId);
+      }
+
+      // =========================================================
+      // OPTIONAL RECENT PROMPTS: /users/{userId}/recentPrompts/{promptId}
+      // =========================================================
+      match /recentPrompts/{promptId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(promptId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(promptId)
+          && isValidRecentPrompt(incoming(), userId, promptId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(promptId);
       }
     }
   }
