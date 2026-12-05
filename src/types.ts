@@ -1,72 +1,216 @@
-export interface Bookmark {
-  id: string;
+export type AccentColor = 'indigo' | 'emerald' | 'violet' | 'rose' | 'amber' | 'sky';
+export type SearchProvider = 'google' | 'duckduckgo' | 'bing' | 'github';
+export type BookmarkSortMode = 'custom' | 'recent' | 'alpha';
+export type BookmarkSource = 'chrome' | 'local';
+export type BookmarkSourceFilter = 'all' | 'chrome' | 'local';
+
+export interface BookmarkBaseSnapshot {
   title: string;
   url: string;
-  category: string;
-  folder?: string; // Subfolder path inside category, e.g. "Work/Projects" or "Designs"
+  folderPath: string; // e.g. "Work / Docs" or "" for root
+}
+
+export interface FolderBaseSnapshot {
+  name: string;
+  folderPath: string;
+}
+
+export interface UserProfile {
+  uid: string;
+  accentColor: AccentColor;
+  useCelsius: boolean;
+  showClock: boolean;
+  showGreeting: boolean;
+  showNotes: boolean;
+  showSearch: boolean;
+  searchProvider: SearchProvider;
+  googleAppOrder: string[];
+  manualCity: string;
+  manualLat?: number | null;
+  manualLon?: number | null;
+  legacyMigrated: boolean;
+  lastChromeSyncAt: number | null;
   createdAt: number;
+  updatedAt: number;
 }
 
-export interface QuickShortcut {
+export interface BookmarkItem {
+  id: string;
+  ownerId: string;
+  title: string;
+  url: string;
+  normalizedUrl: string;
+  folderId: string; // "" for root / unfiled
+  faviconUrl: string;
+  order: number;
+  source: BookmarkSource;
+  chromeId: string;
+  base: BookmarkBaseSnapshot | null;
+  userModified: boolean;
+  dismissed: boolean; // tombstone when user deletes a Chrome-sourced item
+  conflict: BookmarkBaseSnapshot | null; // newer Chrome version when both edited
+  removedInChrome: boolean; // kept in dashboard with notice when deleted in Chrome
+  lastSyncedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null; // soft-delete tombstone for cross-device sync
+}
+
+export interface FolderItem {
+  id: string;
+  ownerId: string;
+  name: string;
+  parentId: string; // "" for top-level
+  order: number;
+  source: BookmarkSource;
+  chromeId: string;
+  base: FolderBaseSnapshot | null;
+  userModified: boolean;
+  dismissed: boolean;
+  removedInChrome: boolean;
+  lastSyncedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+export interface CustomAppItem {
+  id: string;
+  ownerId: string;
+  title: string;
+  url: string;
+  iconUrl: string;
+  order: number;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+export interface GoogleAppDef {
   id: string;
   title: string;
   url: string;
-  iconName: string; // From Lucide icons list
-  color: string;    // Tailwind color classes for background/border
+  iconSrc: string;
 }
 
-export interface Note {
-  id: string;
+export interface ChromeSnapshotItem {
+  chromeId: string;
   title: string;
-  content: string;
-  updatedAt: number;
-  isPinned?: boolean;
+  url: string;
+  folderPath: string[]; // e.g. ["Work", "Docs"]
+  dateAdded?: number;
+  index?: number;
+}
+
+export interface ChromeSnapshotPayload {
+  capturedAt: number;
+  browserLabel?: string;
+  folderCount?: number;
+  items: ChromeSnapshotItem[];
+}
+
+export interface ChromeSyncAddItem {
+  chromeId: string;
+  title: string;
+  url: string;
+  normalizedUrl: string;
+  folderPath: string[];
+  folderPathStr: string;
+}
+
+export interface ChromeSyncAutoUpdateItem {
+  bookmark: BookmarkItem;
+  incoming: BookmarkBaseSnapshot;
+  incomingChromeId: string;
+  normalizedUrl: string;
+  folderPath: string[];
+}
+
+export interface ChromeSyncConflictItem {
+  bookmark: BookmarkItem;
+  currentFolderPath: string;
+  incoming: BookmarkBaseSnapshot;
+  incomingChromeId: string;
+  normalizedUrl: string;
+  folderPath: string[];
+}
+
+export interface ChromeSyncPreview {
+  toAdd: ChromeSyncAddItem[];
+  toAutoUpdate: ChromeSyncAutoUpdateItem[];
+  conflicts: ChromeSyncConflictItem[];
+  removedInChrome: BookmarkItem[];
+  restoredInChrome: BookmarkItem[];
+  dismissedSkipped: number;
+  localUntouched: number;
+  duplicateInSnapshot: number;
+  unchangedCount: number;
+  summary: {
+    newCount: number;
+    updatedCount: number;
+    removedCount: number;
+    conflictCount: number;
+  };
+}
+
+export type ConflictChoice = 'keep-mine' | 'take-chrome';
+
+export interface ImportedBookmarkEntry {
+  title: string;
+  url: string;
+  normalizedUrl: string;
+  folderPath: string[];
+  createdAt?: number;
+}
+
+export interface ImportPreview {
+  totalFound: number;
+  uniqueToAdd: ImportedBookmarkEntry[];
+  duplicateCount: number;
+  invalidCount: number;
+  folderPaths: string[];
+}
+
+export type WeatherSource = 'geolocation' | 'manual' | 'fallback-chennai';
+
+export type WeatherCondition =
+  | 'clear'
+  | 'partly-cloudy'
+  | 'cloudy'
+  | 'fog'
+  | 'rain'
+  | 'snow'
+  | 'storm';
+
+export interface WeatherForecastDay {
+  date: string;
+  dayLabel: string;
+  tempMax: number;
+  tempMin: number;
+  condition: WeatherCondition;
 }
 
 export interface WeatherData {
   city: string;
-  country?: string;
+  region?: string;
+  lat: number;
+  lon: number;
   temp: number;
-  condition: string; // 'sunny' | 'cloudy' | 'rainy' | 'snowy' | 'stormy' | 'windy'
-  description: string;
-  humidity: number;
-  windSpeed: number;
   tempMax: number;
   tempMin: number;
-  forecast: Array<{
-    day: string;
-    temp: number;
-    condition: string;
-  }>;
+  humidity: number;
+  windSpeed: number;
+  condition: WeatherCondition;
+  description: string;
+  source: WeatherSource;
+  updatedAt: number;
+  forecast: WeatherForecastDay[];
 }
 
-export interface WidgetVisibility {
-  weather: boolean;
-  bookmarks: boolean;
-  notes: boolean;
-  quickLinks: boolean;
-  clock: boolean;
-}
-
-export interface WallpaperConfig {
-  type: 'preset' | 'custom-url' | 'upload' | 'solid' | 'gradient';
-  value: string; // URL, data URL, hex color, or CSS gradient
+export interface GeocodingResult {
   name: string;
-  blur: number; // 0 to 24 px
-  dim: number; // 0 to 85 % overlay dimming
-}
-
-export interface GlassEffectConfig {
-  transparency: number; // 5 to 70 (opacity percent)
-  blur: 'none' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl';
-  borderGlow: boolean;
-}
-
-export interface AppSettings {
-  accentColor: string; // 'indigo' | 'emerald' | 'violet' | 'rose' | 'amber'
-  bgStyle: string; // 'solid' | 'gradient' | 'glass' | 'mesh'
-  searchProvider: 'google' | 'duckduckgo' | 'bing' | 'github';
-  useCelsius: boolean;
-  wallpaper?: WallpaperConfig;
-  glass?: GlassEffectConfig;
+  admin1?: string;
+  country?: string;
+  latitude: number;
+  longitude: number;
 }

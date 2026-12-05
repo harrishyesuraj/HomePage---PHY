@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Per-user dashboard preferences, Google app order, weather override, migration flag, and last Chrome sync timestamp.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accentColor": {
+          "type": "string",
+          "enum": ["indigo", "emerald", "violet", "rose", "amber", "sky"],
+          "maxLength": 20
+        },
+        "useCelsius": { "type": "boolean" },
+        "showClock": { "type": "boolean" },
+        "showGreeting": { "type": "boolean" },
+        "showNotes": { "type": "boolean" },
+        "showSearch": { "type": "boolean" },
+        "searchProvider": {
+          "type": "string",
+          "enum": ["google", "duckduckgo", "bing", "github"],
+          "maxLength": 20
+        },
+        "googleAppOrder": { "type": "array" },
+        "manualCity": { "type": "string", "maxLength": 120 },
+        "manualLat": { "type": "number" },
+        "manualLon": { "type": "number" },
+        "legacyMigrated": { "type": "boolean" },
+        "lastChromeSyncAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "accentColor", "useCelsius", "showClock", "showGreeting",
+        "showNotes", "showSearch", "searchProvider", "googleAppOrder",
+        "manualCity", "legacyMigrated", "createdAt", "updatedAt"
+      ]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "User bookmark supporting one-way Chrome copy/branch sync, userModified tracking, conflicts, and dismissed/deletedAt tombstones.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "url": { "type": "string", "minLength": 8, "maxLength": 2048, "pattern": "^https?://.+" },
+        "normalizedUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "folderId": { "type": "string", "maxLength": 128 },
+        "faviconUrl": { "type": "string", "maxLength": 2048 },
+        "order": { "type": "number" },
+        "source": { "type": "string", "enum": ["chrome", "local"], "maxLength": 10 },
+        "chromeId": { "type": "string", "maxLength": 128 },
+        "base": { "type": "object", "description": "Values as of last Chrome sync: { title, url, folderPath } or null." },
+        "userModified": { "type": "boolean" },
+        "dismissed": { "type": "boolean", "description": "True when user deleted a Chrome-sourced item so sync won't resurrect it." },
+        "conflict": { "type": "object", "description": "Pending Chrome update when both Chrome and user edited the item, or null." },
+        "removedInChrome": { "type": "boolean" },
+        "lastSyncedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "deletedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "title", "url", "normalizedUrl",
+        "folderId", "faviconUrl", "order", "createdAt", "updatedAt", "deletedAt"
+      ]
+    },
+    "Folder": {
+      "title": "Folder",
+      "description": "Nested bookmark folder supporting one-way Chrome copy/branch sync and tombstones.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "order": { "type": "number" },
+        "source": { "type": "string", "enum": ["chrome", "local"], "maxLength": 10 },
+        "chromeId": { "type": "string", "maxLength": 128 },
+        "base": { "type": "object" },
+        "userModified": { "type": "boolean" },
+        "dismissed": { "type": "boolean" },
+        "removedInChrome": { "type": "boolean" },
+        "lastSyncedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "deletedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "name", "parentId", "order", "createdAt", "updatedAt", "deletedAt"
+      ]
+    },
+    "CustomApp": {
+      "title": "CustomApp",
+      "description": "User-added custom launcher shortcut with resolved icon URL and deletedAt soft-delete tombstone.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "url": { "type": "string", "minLength": 8, "maxLength": 2048, "pattern": "^https?://.+" },
+        "iconUrl": { "type": "string", "maxLength": 2048 },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "deletedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "title", "url", "iconUrl", "order", "createdAt", "updatedAt", "deletedAt"
+      ]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "User-synced personal note.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 50000 },
+        "isPinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "deletedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "title", "content", "isPinned", "createdAt", "updatedAt", "deletedAt"
+      ]
+    },
+    "ChromeSnapshot": {
+      "title": "ChromeSnapshot",
+      "description": "Optional read-only snapshot pushed from the Chrome/Edge MV3 extension for cross-device one-way sync preview.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "capturedAt": { "type": "number" },
+        "itemCount": { "type": "number" },
+        "browserLabel": { "type": "string", "maxLength": 80 },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "capturedAt", "itemCount", "items", "updatedAt"]
+    },
+    "BookmarkSnapshotMeta": {
+      "title": "BookmarkSnapshotMeta",
+      "description": "Metadata document for the latest Chrome/Edge bookmark snapshot uploaded by the dashboard (items stored in subcollection chunks to stay well under the 1 MB document limit).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "readAt": { "type": "number" },
+        "itemCount": { "type": "number" },
+        "folderCount": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "browserLabel": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "readAt", "itemCount", "chunkCount", "updatedAt"]
+    },
+    "BookmarkSnapshotChunk": {
+      "title": "BookmarkSnapshotChunk",
+      "description": "Flattened chunk (up to 1000 items) of a dashboard-uploaded bookmark snapshot.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chunkIndex": { "type": "number" },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "chunkIndex", "items", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user settings, preferences, locked Google app order, weather location override, and lastChromeSyncAt."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "User-owned bookmarks with one-way Chrome copy/branch metadata and tombstones."
+    },
+    "/users/{userId}/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/Folder" },
+      "description": "User-owned nested bookmark folders with one-way Chrome copy/branch metadata and tombstones."
+    },
+    "/users/{userId}/customApps/{appId}": {
+      "schema": { "$ref": "#/entities/CustomApp" },
+      "description": "User-owned custom launcher shortcuts with deletedAt soft-delete tombstones."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/Note" },
+      "description": "User-owned personal notes."
+    },
+    "/users/{userId}/chromeSync/{snapshotId}": {
+      "schema": { "$ref": "#/entities/ChromeSnapshot" },
+      "description": "Legacy read-only bookmark tree snapshot location (kept for backwards compatibility)."
+    },
+    "/users/{userId}/snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/BookmarkSnapshotMeta" },
+      "description": "Metadata for the latest bookmark snapshot uploaded from the dashboard for syncing on other devices."
+    },
+    "/users/{userId}/snapshots/{snapshotId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/BookmarkSnapshotChunk" },
+      "description": "Chunked flattened bookmark items (<=1000 per doc, under 1 MB limit) for users/{uid}/snapshots/latest."
+    }
+  }
+}

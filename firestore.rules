@@ -1,0 +1,581 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // GLOBAL HARDENED PRIMITIVES
+    // =========================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalId(id) {
+      return id is string
+        && id.size() <= 128
+        && (id == '' || id.matches('^[a-zA-Z0-9_\\-]+$'));
+    }
+
+    function isValidHttpUrl(url) {
+      return url is string
+        && url.size() >= 8
+        && url.size() <= 2048
+        && url.matches('^https?://.+');
+    }
+
+    function isValidOptionalUrl(url) {
+      return url is string
+        && url.size() <= 2048
+        && (url == '' || url.matches('^https?://.+') || url.matches('^/api/favicon\\?.+'));
+    }
+
+    function isValidGoogleAppOrder(list) {
+      return list is list
+        && list.size() <= 25
+        && (list.size() == 0 || (list[0] is string && list[0].size() >= 1 && list[0].size() <= 40));
+    }
+
+    function isValidTimestampOrNull(val) {
+      return val == null || val is timestamp;
+    }
+
+    function isValidSource(val) {
+      return val is string && val.size() <= 10 && val in ['chrome', 'local'];
+    }
+
+    function isValidBookmarkBaseOrNull(val) {
+      return val == null || (
+        val is map
+        && val.keys().hasAll(['title', 'url', 'folderPath'])
+        && val.keys().hasOnly(['title', 'url', 'folderPath'])
+        && val.title is string && val.title.size() <= 300
+        && isValidHttpUrl(val.url)
+        && val.folderPath is string && val.folderPath.size() <= 1024
+      );
+    }
+
+    function isValidFolderBaseOrNull(val) {
+      return val == null || (
+        val is map
+        && val.keys().hasAll(['name', 'folderPath'])
+        && val.keys().hasOnly(['name', 'folderPath'])
+        && val.name is string && val.name.size() <= 150
+        && val.folderPath is string && val.folderPath.size() <= 1024
+      );
+    }
+
+    // =========================================================
+    // ENTITY VALIDATION BLUEPRINTS
+    // =========================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'accentColor', 'useCelsius', 'showClock', 'showGreeting',
+          'showNotes', 'showSearch', 'searchProvider', 'googleAppOrder',
+          'manualCity', 'legacyMigrated', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'accentColor', 'useCelsius', 'showClock', 'showGreeting',
+          'showNotes', 'showSearch', 'searchProvider', 'googleAppOrder',
+          'manualCity', 'manualLat', 'manualLon', 'legacyMigrated',
+          'lastChromeSyncAt', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.accentColor is string
+        && data.accentColor.size() <= 20
+        && data.accentColor in ['indigo', 'emerald', 'violet', 'rose', 'amber', 'sky']
+        && data.useCelsius is bool
+        && data.showClock is bool
+        && data.showGreeting is bool
+        && data.showNotes is bool
+        && data.showSearch is bool
+        && data.searchProvider is string
+        && data.searchProvider.size() <= 20
+        && data.searchProvider in ['google', 'duckduckgo', 'bing', 'github']
+        && isValidGoogleAppOrder(data.googleAppOrder)
+        && data.manualCity is string
+        && data.manualCity.size() <= 120
+        && (!('manualLat' in data) || data.manualLat == null || (data.manualLat is number && data.manualLat >= -90 && data.manualLat <= 90))
+        && (!('manualLon' in data) || data.manualLon == null || (data.manualLon is number && data.manualLon >= -180 && data.manualLon <= 180))
+        && data.legacyMigrated is bool
+        && (!('lastChromeSyncAt' in data) || isValidTimestampOrNull(data.lastChromeSyncAt))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookmark(data, userId, bookmarkId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'url', 'normalizedUrl',
+          'folderId', 'faviconUrl', 'order', 'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'url', 'normalizedUrl',
+          'folderId', 'faviconUrl', 'order',
+          'source', 'chromeId', 'base', 'userModified',
+          'dismissed', 'conflict', 'removedInChrome', 'lastSyncedAt',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.id == bookmarkId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 300
+        && isValidHttpUrl(data.url)
+        && data.normalizedUrl is string
+        && data.normalizedUrl.size() >= 1
+        && data.normalizedUrl.size() <= 2048
+        && isValidOptionalId(data.folderId)
+        && isValidOptionalUrl(data.faviconUrl)
+        && data.order is number
+        && data.order >= 0
+        && data.order <= 10000000
+        && (!('source' in data) || isValidSource(data.source))
+        && (!('chromeId' in data) || (data.chromeId is string && data.chromeId.size() <= 128))
+        && (!('base' in data) || isValidBookmarkBaseOrNull(data.base))
+        && (!('userModified' in data) || data.userModified is bool)
+        && (!('dismissed' in data) || data.dismissed is bool)
+        && (!('conflict' in data) || isValidBookmarkBaseOrNull(data.conflict))
+        && (!('removedInChrome' in data) || data.removedInChrome is bool)
+        && (!('lastSyncedAt' in data) || isValidTimestampOrNull(data.lastSyncedAt))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidTimestampOrNull(data.deletedAt);
+    }
+
+    function isValidFolder(data, userId, folderId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'parentId', 'order',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'parentId', 'order',
+          'source', 'chromeId', 'base', 'userModified',
+          'dismissed', 'removedInChrome', 'lastSyncedAt',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.id == folderId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 150
+        && isValidOptionalId(data.parentId)
+        && data.parentId != folderId
+        && data.order is number
+        && data.order >= 0
+        && data.order <= 10000000
+        && (!('source' in data) || isValidSource(data.source))
+        && (!('chromeId' in data) || (data.chromeId is string && data.chromeId.size() <= 128))
+        && (!('base' in data) || isValidFolderBaseOrNull(data.base))
+        && (!('userModified' in data) || data.userModified is bool)
+        && (!('dismissed' in data) || data.dismissed is bool)
+        && (!('removedInChrome' in data) || data.removedInChrome is bool)
+        && (!('lastSyncedAt' in data) || isValidTimestampOrNull(data.lastSyncedAt))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidTimestampOrNull(data.deletedAt);
+    }
+
+    function isValidCustomApp(data, userId, appId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'url', 'iconUrl', 'order',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'url', 'iconUrl', 'order',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.id == appId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 80
+        && isValidHttpUrl(data.url)
+        && isValidOptionalUrl(data.iconUrl)
+        && data.order is number
+        && data.order >= 0
+        && data.order <= 10000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidTimestampOrNull(data.deletedAt);
+    }
+
+    function isValidNote(data, userId, noteId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'content', 'isPinned',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'content', 'isPinned',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ])
+        && data.id == noteId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string
+        && data.title.size() <= 200
+        && data.content is string
+        && data.content.size() <= 50000
+        && data.isPinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidTimestampOrNull(data.deletedAt);
+    }
+
+    function isValidChromeSnapshot(data, userId) {
+      return data.keys().hasAll(['ownerId', 'capturedAt', 'itemCount', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'capturedAt', 'itemCount', 'browserLabel', 'items', 'updatedAt'])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.capturedAt is number
+        && data.itemCount is number
+        && data.itemCount >= 0
+        && data.itemCount <= 5000
+        && (!('browserLabel' in data) || (data.browserLabel is string && data.browserLabel.size() <= 80))
+        && data.items is list
+        && data.items.size() <= 5000
+        && (data.items.size() == 0 || data.items[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSnapshotMeta(data, userId) {
+      return data.keys().hasAll(['ownerId', 'readAt', 'itemCount', 'chunkCount', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'readAt', 'itemCount', 'folderCount', 'chunkCount', 'browserLabel', 'updatedAt'])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.readAt is number
+        && data.itemCount is number
+        && data.itemCount >= 0
+        && data.itemCount <= 100000
+        && (!('folderCount' in data) || (data.folderCount is number && data.folderCount >= 0 && data.folderCount <= 25000))
+        && data.chunkCount is number
+        && data.chunkCount >= 0
+        && data.chunkCount <= 200
+        && (!('browserLabel' in data) || (data.browserLabel is string && data.browserLabel.size() <= 80))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSnapshotChunk(data, userId) {
+      return data.keys().hasAll(['ownerId', 'chunkIndex', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'chunkIndex', 'items', 'updatedAt'])
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.chunkIndex is number
+        && data.chunkIndex >= 0
+        && data.chunkIndex < 200
+        && data.items is list
+        && data.items.size() <= 1000
+        && (data.items.size() == 0 || data.items[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================
+    // USER PROFILE & SETTINGS: /users/{userId}
+    // =========================================================
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'accentColor', 'useCelsius', 'showClock', 'showGreeting',
+            'showNotes', 'showSearch', 'searchProvider', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['googleAppOrder', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['manualCity', 'manualLat', 'manualLon', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['legacyMigrated', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['lastChromeSyncAt', 'updatedAt'])
+        );
+
+      allow delete: if false;
+
+      // =========================================================
+      // BOOKMARKS: /users/{userId}/bookmarks/{bookmarkId}
+      // =========================================================
+      match /bookmarks/{bookmarkId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(bookmarkId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookmarkId)
+          && isValidBookmark(incoming(), userId, bookmarkId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().deletedAt == null;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookmarkId)
+          && isValidBookmark(incoming(), userId, bookmarkId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit / move / resolve conflict / reset to Chrome version / apply one-way sync update
+            (incoming().deletedAt == existing().deletedAt
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'url', 'normalizedUrl', 'folderId', 'faviconUrl', 'order',
+                'source', 'chromeId', 'base', 'userModified',
+                'conflict', 'removedInChrome', 'lastSyncedAt', 'updatedAt'
+              ]))
+            // Action: Soft-delete local bookmark OR dismiss Chrome-sourced bookmark
+            || (incoming().deletedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt', 'dismissed', 'updatedAt']))
+            || (incoming().dismissed == true
+              && incoming().diff(existing()).affectedKeys().hasOnly(['dismissed', 'conflict', 'removedInChrome', 'updatedAt']))
+            // Action: Restore dismissed or soft-deleted bookmark
+            || (incoming().deletedAt == null
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'url', 'normalizedUrl', 'folderId', 'order',
+                'base', 'userModified', 'dismissed', 'conflict', 'removedInChrome',
+                'lastSyncedAt', 'deletedAt', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(bookmarkId);
+      }
+
+      // =========================================================
+      // FOLDERS: /users/{userId}/folders/{folderId}
+      // =========================================================
+      match /folders/{folderId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(folderId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(folderId)
+          && isValidFolder(incoming(), userId, folderId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().deletedAt == null;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(folderId)
+          && isValidFolder(incoming(), userId, folderId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().deletedAt == existing().deletedAt
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'parentId', 'order', 'source', 'chromeId', 'base',
+                'userModified', 'removedInChrome', 'lastSyncedAt', 'updatedAt'
+              ]))
+            || (incoming().deletedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt', 'dismissed', 'updatedAt']))
+            || (incoming().deletedAt == null
+              && existing().deletedAt != null
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'parentId', 'order', 'dismissed', 'deletedAt', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(folderId);
+      }
+
+      // =========================================================
+      // CUSTOM APPS: /users/{userId}/customApps/{appId}
+      // =========================================================
+      match /customApps/{appId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(appId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(appId)
+          && isValidCustomApp(incoming(), userId, appId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().deletedAt == null;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(appId)
+          && isValidCustomApp(incoming(), userId, appId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().deletedAt == existing().deletedAt
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'url', 'iconUrl', 'order', 'updatedAt']))
+            || (incoming().deletedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt', 'updatedAt']))
+            || (incoming().deletedAt == null
+              && existing().deletedAt != null
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'url', 'iconUrl', 'order', 'deletedAt', 'updatedAt']))
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(appId);
+      }
+
+      // =========================================================
+      // NOTES: /users/{userId}/notes/{noteId}
+      // =========================================================
+      match /notes/{noteId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidNote(incoming(), userId, noteId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().deletedAt == null;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(noteId)
+          && isValidNote(incoming(), userId, noteId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().deletedAt == existing().deletedAt
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'isPinned', 'updatedAt']))
+            || (incoming().deletedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt', 'updatedAt']))
+            || (incoming().deletedAt == null
+              && existing().deletedAt != null
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'isPinned', 'deletedAt', 'updatedAt']))
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(noteId);
+      }
+
+      // =========================================================
+      // READ-ONLY CHROME SNAPSHOT: /users/{userId}/chromeSync/{snapshotId}
+      // =========================================================
+      match /chromeSync/{snapshotId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && snapshotId == 'latest';
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && snapshotId == 'latest'
+          && isValidChromeSnapshot(incoming(), userId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && snapshotId == 'latest'
+          && isValidChromeSnapshot(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'capturedAt', 'itemCount', 'browserLabel', 'items', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && snapshotId == 'latest';
+      }
+
+      // =========================================================
+      // CHUNKED CLOUD SNAPSHOT: /users/{userId}/snapshots/latest
+      // Uploaded from the dashboard (never directly by the extension)
+      // =========================================================
+      match /snapshots/{snapshotId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && snapshotId == 'latest';
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && snapshotId == 'latest'
+          && isValidSnapshotMeta(incoming(), userId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && snapshotId == 'latest'
+          && isValidSnapshotMeta(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'readAt', 'itemCount', 'folderCount', 'chunkCount', 'browserLabel', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && snapshotId == 'latest';
+
+        match /chunks/{chunkId} {
+          allow get: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && snapshotId == 'latest'
+            && chunkId.matches('^chunk_[0-9]+$');
+          allow list: if false;
+
+          allow create: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && snapshotId == 'latest'
+            && chunkId.matches('^chunk_[0-9]+$')
+            && isValidSnapshotChunk(incoming(), userId)
+            && incoming().updatedAt == request.time;
+
+          allow update: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && snapshotId == 'latest'
+            && chunkId.matches('^chunk_[0-9]+$')
+            && isValidSnapshotChunk(incoming(), userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'chunkIndex', 'items', 'updatedAt'
+            ]);
+
+          allow delete: if isVerifiedOwner(userId)
+            && isValidId(userId)
+            && snapshotId == 'latest'
+            && chunkId.matches('^chunk_[0-9]+$');
+        }
+      }
+    }
+  }
+}

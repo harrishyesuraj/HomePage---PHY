@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Browser Dashboard — Bookmark Reader (Read-Only)",
+  "short_name": "Dashboard Sync",
+  "version": "1.0",
+  "description": "Reads Chrome/Edge bookmarks for your personal Browser Dashboard. Strictly read-only — never edits, moves, or deletes browser bookmarks.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAz0hQmKPOJyrv7CffbnIZSaYJ8YCuKbfRXy3zfJXbBdCRqkzrJQsaV0tLwzHGm8I+vzSW3VKhIO+gLz4PkftBZ7BzWQOBhhhtErbIJLG1LwYgCLhjmGXA4DNtVdH+ih3Ns/jupoHTt/SDuix2YlyYs2R2nkRl34WIEYHuqp506AZ8nhB2i2l8CGChowqTzs9H3LxYfRmXEI2OxsyJK/GeP54aPR7zxj388jW5p7uoAwHH2i35e6AXrApBSOHoTdH80bmx5le3IJY/uylFb/Xa/pUjj4nu5KsDmEb72wGZ0HTwfAOYh2EbcQMESJWtKASo5+DV+T4nSnSeDuUXWH2B0wIDAQAB",
+  "permissions": [
+    "bookmarks",
+    "storage"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://homepagephy.vercel.app/*",
+        "https://ais-dev-paz7jhthnmizcybrraphao-438535501615.asia-southeast1.run.app/*",
+        "http://localhost:3000/*"
+      ],
+      "js": [
+        "config.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Browser Dashboard — Read-Only Bookmark Reader",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  }
+}

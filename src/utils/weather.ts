@@ -1,289 +1,210 @@
-import { WeatherData } from '../types';
+import type {
+  GeocodingResult,
+  WeatherCondition,
+  WeatherData,
+  WeatherForecastDay,
+  WeatherSource,
+} from '../types';
+import { patchLocalStore, readLocalStore } from '../lib/storage';
 
-// Standard fallback mock locations in case of offline / rate limits
-const MOCK_WEATHER_DATA: Record<string, WeatherData> = {
-  "london": {
-    city: "London",
-    country: "United Kingdom",
-    temp: 18,
-    condition: "cloudy",
-    description: "Partly Cloudy",
-    humidity: 65,
-    windSpeed: 12,
-    tempMax: 22,
-    tempMin: 14,
-    forecast: [
-      { day: "Tue", temp: 18, condition: "cloudy" },
-      { day: "Wed", temp: 20, condition: "sunny" },
-      { day: "Thu", temp: 17, condition: "rainy" },
-      { day: "Fri", temp: 15, condition: "rainy" },
-      { day: "Sat", temp: 19, condition: "sunny" },
-    ]
-  },
-  "new york": {
-    city: "New York",
-    country: "United States",
-    temp: 24,
-    condition: "sunny",
-    description: "Clear Sky",
-    humidity: 50,
-    windSpeed: 8,
-    tempMax: 28,
-    tempMin: 19,
-    forecast: [
-      { day: "Tue", temp: 24, condition: "sunny" },
-      { day: "Wed", temp: 26, condition: "sunny" },
-      { day: "Thu", temp: 23, condition: "cloudy" },
-      { day: "Fri", temp: 21, condition: "stormy" },
-      { day: "Sat", temp: 25, condition: "sunny" },
-    ]
-  },
-  "tokyo": {
-    city: "Tokyo",
-    country: "Japan",
-    temp: 22,
-    condition: "rainy",
-    description: "Light Showers",
-    humidity: 80,
-    windSpeed: 15,
-    tempMax: 25,
-    tempMin: 18,
-    forecast: [
-      { day: "Tue", temp: 22, condition: "rainy" },
-      { day: "Wed", temp: 24, condition: "cloudy" },
-      { day: "Thu", temp: 26, condition: "sunny" },
-      { day: "Fri", temp: 23, condition: "sunny" },
-      { day: "Sat", temp: 21, condition: "cloudy" },
-    ]
-  },
-  "sydney": {
-    city: "Sydney",
-    country: "Australia",
-    temp: 16,
-    condition: "sunny",
-    description: "Sunny and Brisk",
-    humidity: 45,
-    windSpeed: 10,
-    tempMax: 19,
-    tempMin: 11,
-    forecast: [
-      { day: "Tue", temp: 16, condition: "sunny" },
-      { day: "Wed", temp: 17, condition: "sunny" },
-      { day: "Thu", temp: 15, condition: "cloudy" },
-      { day: "Fri", temp: 16, condition: "sunny" },
-      { day: "Sat", temp: 18, condition: "sunny" },
-    ]
-  },
-  "paris": {
-    city: "Paris",
-    country: "France",
-    temp: 21,
-    condition: "sunny",
-    description: "Clear and Pleasant",
-    humidity: 58,
-    windSpeed: 9,
-    tempMax: 24,
-    tempMin: 15,
-    forecast: [
-      { day: "Tue", temp: 21, condition: "sunny" },
-      { day: "Wed", temp: 23, condition: "sunny" },
-      { day: "Thu", temp: 20, condition: "cloudy" },
-      { day: "Fri", temp: 18, condition: "rainy" },
-      { day: "Sat", temp: 22, condition: "sunny" },
-    ]
-  }
-};
+export const CHENNAI_FALLBACK = {
+  city: 'Tamil Nadu',
+  region: 'Chennai',
+  lat: 13.0827,
+  lon: 80.2707,
+} as const;
 
-const DEFAULT_WEATHER: WeatherData = {
-  city: "San Francisco",
-  country: "United States",
-  temp: 14,
-  condition: "cloudy",
-  description: "Foggy and Clouded",
-  humidity: 78,
-  windSpeed: 18,
-  tempMax: 17,
-  tempMin: 11,
-  forecast: [
-    { day: "Mon", temp: 14, condition: "cloudy" },
-    { day: "Tue", temp: 15, condition: "cloudy" },
-    { day: "Wed", temp: 16, condition: "sunny" },
-    { day: "Thu", temp: 14, condition: "cloudy" },
-    { day: "Fri", temp: 13, condition: "windy" },
-  ]
-};
+export const WEATHER_REFRESH_MS = 30 * 60 * 1000; // 30 minutes
+const FETCH_TIMEOUT_MS = 8000;
 
-function mapWMOCode(code: number): { condition: string; description: string } {
-  if (code === 0) return { condition: 'sunny', description: 'Clear Sky' };
-  if (code === 1 || code === 2 || code === 3) return { condition: 'cloudy', description: 'Partly Cloudy' };
-  if (code === 45 || code === 48) return { condition: 'cloudy', description: 'Foggy' };
-  if (code === 51 || code === 53 || code === 55) return { condition: 'rainy', description: 'Light Drizzle' };
-  if (code === 61 || code === 63 || code === 65) return { condition: 'rainy', description: 'Rainy' };
-  if (code === 71 || code === 73 || code === 75) return { condition: 'snowy', description: 'Snowy' };
-  if (code === 77) return { condition: 'snowy', description: 'Snow Grains' };
-  if (code === 80 || code === 81 || code === 82) return { condition: 'rainy', description: 'Rain Showers' };
-  if (code === 85 || code === 86) return { condition: 'snowy', description: 'Snow Showers' };
-  if (code === 95) return { condition: 'stormy', description: 'Thunderstorm' };
-  if (code === 96 || code === 99) return { condition: 'stormy', description: 'Thunderstorm with Hail' };
+export function mapWmoCode(code: number): { condition: WeatherCondition; description: string } {
+  if (code === 0) return { condition: 'clear', description: 'Clear sky' };
+  if (code === 1) return { condition: 'partly-cloudy', description: 'Mainly clear' };
+  if (code === 2) return { condition: 'partly-cloudy', description: 'Partly cloudy' };
+  if (code === 3) return { condition: 'cloudy', description: 'Overcast' };
+  if (code === 45 || code === 48) return { condition: 'fog', description: 'Foggy' };
+  if (code >= 51 && code <= 67) return { condition: 'rain', description: 'Drizzle / Rain' };
+  if (code >= 71 && code <= 77) return { condition: 'snow', description: 'Snow' };
+  if (code >= 80 && code <= 82) return { condition: 'rain', description: 'Rain showers' };
+  if (code >= 85 && code <= 86) return { condition: 'snow', description: 'Snow showers' };
+  if (code >= 95 && code <= 99) return { condition: 'storm', description: 'Thunderstorm' };
   return { condition: 'cloudy', description: 'Cloudy' };
 }
 
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export function formatTemp(celsius: number, useCelsius: boolean): number {
+  return useCelsius ? Math.round(celsius) : Math.round((celsius * 9) / 5 + 32);
+}
 
-export async function fetchLiveWeather(cityName: string): Promise<WeatherData> {
-  const normalized = cityName.trim().toLowerCase();
-  
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    // 1. Geocode lookup
-    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=1&language=en&format=json`;
-    const geoRes = await fetch(geoUrl);
-    
-    if (!geoRes.ok) {
-      throw new Error("Geocoding service unavailable");
-    }
-    
-    const geoData = await geoRes.json();
-    if (!geoData.results || geoData.results.length === 0) {
-      // Find matches in local fallback
-      if (MOCK_WEATHER_DATA[normalized]) {
-        return MOCK_WEATHER_DATA[normalized];
-      }
-      // If we didn't find anything, search for sub-matches
-      const match = Object.keys(MOCK_WEATHER_DATA).find(k => k.includes(normalized) || normalized.includes(k));
-      if (match) {
-        return MOCK_WEATHER_DATA[match];
-      }
-      throw new Error("Location not found");
-    }
-    
-    const location = geoData.results[0];
-    const { name, country, latitude, longitude } = location;
-    
-    // 2. Fetch Weather
-    const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto`;
-    const weatherRes = await fetch(weatherUrl);
-    
-    if (!weatherRes.ok) {
-      throw new Error("Weather service unavailable");
-    }
-    
-    const weatherData = await weatherRes.json();
-    const current = weatherData.current;
-    const daily = weatherData.daily;
-    
-    const mappedCurrent = mapWMOCode(current.weather_code);
-    
-    // Process forecast
-    const forecast: Array<{ day: string; temp: number; condition: string }> = [];
-    if (daily && daily.time) {
-      // Build 5-day forecast
-      for (let i = 1; i < Math.min(6, daily.time.length); i++) {
-        const dateStr = daily.time[i];
-        const date = new Date(dateStr);
-        const dayName = DAYS[date.getUTCDay()] || "Day";
-        const tempMax = daily.temperature_2m_max[i];
-        const tempMin = daily.temperature_2m_min[i];
-        const avgTemp = Math.round((tempMax + tempMin) / 2);
-        const mappedForecast = mapWMOCode(daily.weather_code[i]);
-        
-        forecast.push({
-          day: dayName,
-          temp: avgTemp,
-          condition: mappedForecast.condition
-        });
-      }
-    }
-    
-    return {
-      city: name,
-      country: country || "",
-      temp: Math.round(current.temperature_2m),
-      condition: mappedCurrent.condition,
-      description: mappedCurrent.description,
-      humidity: Math.round(current.relative_humidity_2m),
-      windSpeed: Math.round(current.wind_speed_10m),
-      tempMax: Math.round(daily?.temperature_2m_max[0] ?? current.temperature_2m),
-      tempMin: Math.round(daily?.temperature_2m_min[0] ?? current.temperature_2m),
-      forecast: forecast.length > 0 ? forecast : (MOCK_WEATHER_DATA[normalized]?.forecast || DEFAULT_WEATHER.forecast)
-    };
-  } catch (error) {
-    console.warn("Falling back to local data matching cityName:", cityName, error);
-    if (MOCK_WEATHER_DATA[normalized]) {
-      return MOCK_WEATHER_DATA[normalized];
-    }
-    const match = Object.keys(MOCK_WEATHER_DATA).find(k => k.includes(normalized) || normalized.includes(k));
-    if (match) {
-      return MOCK_WEATHER_DATA[match];
-    }
-    // Return a default city customized with the searched name
-    return {
-      ...DEFAULT_WEATHER,
-      city: cityName.charAt(0).toUpperCase() + cityName.slice(1)
-    };
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-export async function fetchLiveWeatherByCoords(latitude: number, longitude: number): Promise<WeatherData> {
-  let cityName = "Your Location";
-  let countryName = "";
-
-  // 1. Reverse Geocode lookup
-  try {
-    const geoRes = await fetch(
-      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=en`
-    );
-    if (geoRes.ok) {
-      const geo = await geoRes.json();
-      cityName = geo.city || geo.locality || geo.principalSubdivision || "Current Location";
-      countryName = geo.countryName || "";
-    }
-  } catch (e) {
-    console.warn("Reverse geocode failed, using coordinates fallback", e);
-  }
-
-  // 2. Open-Meteo live weather forecast
-  const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto`;
-  const weatherRes = await fetch(weatherUrl);
-
-  if (!weatherRes.ok) {
-    throw new Error("Unable to retrieve weather for current location");
-  }
-
-  const weatherData = await weatherRes.json();
-  const current = weatherData.current;
-  const daily = weatherData.daily;
-  const mappedCurrent = mapWMOCode(current.weather_code);
-
-  const forecast: Array<{ day: string; temp: number; condition: string }> = [];
-  if (daily && daily.time) {
-    for (let i = 1; i < Math.min(6, daily.time.length); i++) {
-      const dateStr = daily.time[i];
-      const date = new Date(dateStr);
-      const dayName = DAYS[date.getUTCDay()] || "Day";
-      const tempMax = daily.temperature_2m_max[i];
-      const tempMin = daily.temperature_2m_min[i];
-      const avgTemp = Math.round((tempMax + tempMin) / 2);
-      const mappedForecast = mapWMOCode(daily.weather_code[i]);
-
-      forecast.push({
-        day: dayName,
-        temp: avgTemp,
-        condition: mappedForecast.condition
-      });
-    }
-  }
-
-  return {
-    city: cityName,
-    country: countryName,
-    temp: Math.round(current.temperature_2m),
-    condition: mappedCurrent.condition,
-    description: mappedCurrent.description,
-    humidity: Math.round(current.relative_humidity_2m),
-    windSpeed: Math.round(current.wind_speed_10m),
-    tempMax: Math.round(daily?.temperature_2m_max[0] ?? current.temperature_2m),
-    tempMin: Math.round(daily?.temperature_2m_min[0] ?? current.temperature_2m),
-    forecast: forecast.length > 0 ? forecast : DEFAULT_WEATHER.forecast
+interface OpenMeteoResponse {
+  current?: {
+    temperature_2m?: number;
+    relative_humidity_2m?: number;
+    weather_code?: number;
+    wind_speed_10m?: number;
+  };
+  daily?: {
+    time?: string[];
+    weather_code?: number[];
+    temperature_2m_max?: number[];
+    temperature_2m_min?: number[];
   };
 }
 
+export async function fetchOpenMeteoForecast(
+  lat: number,
+  lon: number,
+  cityLabel: string,
+  source: WeatherSource,
+  region?: string,
+): Promise<WeatherData> {
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}` +
+    `&longitude=${encodeURIComponent(lon)}` +
+    `&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m` +
+    `&daily=weather_code,temperature_2m_max,temperature_2m_min` +
+    `&timezone=auto&forecast_days=5`;
+
+  const data = await fetchJsonWithTimeout<OpenMeteoResponse>(url);
+  if (!data.current || typeof data.current.temperature_2m !== 'number' || !data.daily?.time?.length) {
+    throw new Error('Incomplete forecast response from Open-Meteo.');
+  }
+
+  const currentWmo = mapWmoCode(data.current.weather_code ?? 0);
+  const times = data.daily.time;
+  const forecast: WeatherForecastDay[] = times.slice(0, 5).map((dateStr, idx) => {
+    const dt = new Date(`${dateStr}T12:00:00`);
+    const dayLabel =
+      idx === 0 ? 'Today' : dt.toLocaleDateString('en-US', { weekday: 'short' });
+    const mapped = mapWmoCode(data.daily?.weather_code?.[idx] ?? 0);
+    return {
+      date: dateStr,
+      dayLabel,
+      tempMax: data.daily?.temperature_2m_max?.[idx] ?? data.current?.temperature_2m ?? 0,
+      tempMin: data.daily?.temperature_2m_min?.[idx] ?? data.current?.temperature_2m ?? 0,
+      condition: mapped.condition,
+    };
+  });
+
+  const weather: WeatherData = {
+    city: cityLabel,
+    region,
+    lat,
+    lon,
+    temp: data.current.temperature_2m,
+    tempMax: forecast[0]?.tempMax ?? data.current.temperature_2m,
+    tempMin: forecast[0]?.tempMin ?? data.current.temperature_2m,
+    humidity: Math.round(data.current.relative_humidity_2m ?? 0),
+    windSpeed: Math.round(data.current.wind_speed_10m ?? 0),
+    condition: currentWmo.condition,
+    description: currentWmo.description,
+    source,
+    updatedAt: Date.now(),
+    forecast,
+  };
+
+  patchLocalStore({ cachedWeather: weather });
+  return weather;
+}
+
+async function reverseGeocodeLabel(lat: number, lon: number): Promise<string> {
+  try {
+    const res = await fetchJsonWithTimeout<{
+      city?: string;
+      locality?: string;
+      principalSubdivision?: string;
+    }>(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&localityLanguage=en`,
+      4000,
+    );
+    return res.city || res.locality || res.principalSubdivision || 'Current Location';
+  } catch {
+    return 'Current Location';
+  }
+}
+
+export function requestBrowserCoordinates(timeoutMs = 7000): Promise<{ lat: number; lon: number } | null> {
+  return new Promise((resolve) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 10 * 60 * 1000 },
+    );
+  });
+}
+
+/**
+ * Direct 2-tier weather resolution chain (no IP lookup):
+ * - Manual override (if configured in user Settings)
+ * - Tier 1: Browser geolocation
+ * - Tier 2: Tamil Nadu (Chennai: 13.0827, 80.2707)
+ * Never returns fake/mock weather.
+ */
+export async function resolveAndFetchWeather(options: {
+  manualCity?: string;
+  manualLat?: number | null;
+  manualLon?: number | null;
+}): Promise<{ data: WeatherData; fromCache: boolean }> {
+  try {
+    if (
+      options.manualCity &&
+      typeof options.manualLat === 'number' &&
+      typeof options.manualLon === 'number'
+    ) {
+      const data = await fetchOpenMeteoForecast(
+        options.manualLat,
+        options.manualLon,
+        options.manualCity,
+        'manual',
+      );
+      return { data, fromCache: false };
+    }
+
+    const coords = await requestBrowserCoordinates();
+    if (coords) {
+      const label = await reverseGeocodeLabel(coords.lat, coords.lon);
+      const data = await fetchOpenMeteoForecast(coords.lat, coords.lon, label, 'geolocation');
+      return { data, fromCache: false };
+    }
+
+    const fallback = await fetchOpenMeteoForecast(
+      CHENNAI_FALLBACK.lat,
+      CHENNAI_FALLBACK.lon,
+      CHENNAI_FALLBACK.city,
+      'fallback-chennai',
+      CHENNAI_FALLBACK.region,
+    );
+    return { data: fallback, fromCache: false };
+  } catch (err) {
+    const cached = readLocalStore().cachedWeather;
+    if (cached) {
+      return { data: cached, fromCache: true };
+    }
+    throw err;
+  }
+}
+
+export async function searchCities(queryText: string): Promise<GeocodingResult[]> {
+  const q = queryText.trim();
+  if (q.length < 2) return [];
+  const res = await fetchJsonWithTimeout<{ results?: GeocodingResult[] }>(
+    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`,
+    6000,
+  );
+  return Array.isArray(res.results) ? res.results : [];
+}
