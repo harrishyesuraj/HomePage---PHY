@@ -41,6 +41,12 @@ function initOfflineFirestore(): Firestore {
 export const db = initOfflineFirestore();
 export const auth = getAuth(firebaseApp);
 
+if (typeof window !== 'undefined') {
+  console.info(
+    `[Firebase] projectId=${FIREBASE_PROJECT_ID} databaseId=${FIREBASE_DATABASE_ID || '(default)'}`,
+  );
+}
+
 // Keep users signed in across browser restarts
 setPersistence(auth, browserLocalPersistence).catch(() => {});
 
@@ -58,8 +64,12 @@ export enum OperationType {
 
 export interface FirestoreErrorInfo {
   error: string;
+  errorCode: string | null;
   operationType: OperationType;
   path: string | null;
+  fields?: string[];
+  projectId: string;
+  databaseId: string;
   authInfo: {
     userId?: string | null;
     email?: string | null;
@@ -73,13 +83,38 @@ export interface FirestoreErrorInfo {
   };
 }
 
+function extractFirestoreErrorCode(error: unknown): string | null {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && code.trim()) return code.trim();
+  }
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  const lower = msg.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    return 'permission-denied';
+  }
+  if (lower.includes('unauthenticated')) return 'unauthenticated';
+  if (lower.includes('resource-exhausted')) return 'resource-exhausted';
+  if (lower.includes('invalid-argument')) return 'invalid-argument';
+  if (lower.includes('not-found')) return 'not-found';
+  if (lower.includes('unavailable')) return 'unavailable';
+  return null;
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null,
+  fields?: string[],
 ): never {
+  const errorCode = extractFirestoreErrorCode(error);
+  const errorMessage = error instanceof Error ? error.message : String(error);
+  const cleanFields = fields && fields.length > 0 ? fields.slice(0, 80) : undefined;
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: errorMessage,
+    errorCode,
+    projectId: FIREBASE_PROJECT_ID,
+    databaseId: FIREBASE_DATABASE_ID || '(default)',
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -94,8 +129,11 @@ export function handleFirestoreError(
     },
     operationType,
     path,
+    ...(cleanFields ? { fields: cleanFields } : {}),
   };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
+  console.error(
+    `[Firestore ${operationType} failed] code=${errorCode ?? 'unknown'} path=${path ?? 'unknown'} fields=[${(cleanFields ?? []).join(', ')}] project=${errInfo.projectId} db=${errInfo.databaseId} message=${errorMessage}`,
+  );
   throw new Error(JSON.stringify(errInfo));
 }
 

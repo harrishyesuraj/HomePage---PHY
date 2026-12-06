@@ -204,31 +204,138 @@ export function sanitizeAppearanceForFirestore(app: AppearanceSettings): Appeara
 }
 
 /**
- * Turns a Firestore or network write error into a short, readable toast message.
+ * Sanitizes customThemes array entries so wallpaper, palette, glass, and adjustments
+ * strictly match `isValidCustomThemes` in firestore.rules.
  */
-export function formatSaveError(err: unknown): string {
+export function sanitizeCustomThemesForFirestore(
+  themes: Array<{
+    id: string;
+    name: string;
+    baseThemeId: string;
+    wallpaper: WallpaperChoice;
+    palette: AppearanceSettings['palette'];
+    glass: AppearanceSettings['glass'];
+    adjustments: AppearanceSettings['adjustments'];
+    createdAt: number;
+    updatedAt: number;
+  }>,
+) {
+  return themes.slice(0, 10).map((t) => ({
+    id: String(t.id || `ct_${Date.now().toString(36)}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || 'ct_1',
+    name: String(t.name || 'Custom').trim().slice(0, 40) || 'Custom',
+    baseThemeId: String(t.baseThemeId || 'obsidian-ridge').slice(0, 64),
+    wallpaper: sanitizeWallpaperChoice(t.wallpaper),
+    palette: {
+      mode: t.palette?.mode === 'palette' || t.palette?.mode === 'manual' ? t.palette.mode : 'auto',
+      matchWallpaper: Boolean(t.palette?.matchWallpaper ?? true),
+      backgroundColor: safeHex(t.palette?.backgroundColor, '#06080d'),
+      accentHex: safeHex(t.palette?.accentHex, '#6366f1'),
+      surfaceTint: safeHex(t.palette?.surfaceTint, '#0f131c'),
+      textMode: t.palette?.textMode === 'light' || t.palette?.textMode === 'dark' ? t.palette.textMode : 'auto',
+      swatches: Array.isArray(t.palette?.swatches)
+        ? t.palette.swatches
+            .filter((s): s is string => typeof s === 'string' && /^#[0-9a-fA-F]{6}$/.test(s))
+            .slice(0, 5)
+        : [],
+    },
+    glass: {
+      opacity: Math.round(clamp(t.glass?.opacity ?? 72, 40, 95)),
+      blur: Math.round(clamp(t.glass?.blur ?? 22, 8, 36)),
+      radius: Math.round(clamp(t.glass?.radius ?? 16, 10, 28)),
+    },
+    adjustments: {
+      blur: Math.round(clamp(t.adjustments?.blur ?? 0, 0, 24)),
+      dim: Math.round(clamp(t.adjustments?.dim ?? 12, 0, 85)),
+      brightness: Math.round(clamp(t.adjustments?.brightness ?? 100, 60, 130)),
+      position:
+        t.adjustments?.position === 'center' || t.adjustments?.position === 'top'
+          ? t.adjustments.position
+          : 'cover',
+    },
+    createdAt: typeof t.createdAt === 'number' && Number.isFinite(t.createdAt) ? t.createdAt : Date.now(),
+    updatedAt: typeof t.updatedAt === 'number' && Number.isFinite(t.updatedAt) ? t.updatedAt : Date.now(),
+  }));
+}
+
+export interface FormattedSaveError {
+  message: string;
+  details: string | null;
+}
+
+/**
+ * Turns a Firestore or network write error into a short, readable toast message
+ * plus a compact non-sensitive details line (error code, op, path, field names, db).
+ */
+export function formatSaveErrorWithDetails(err: unknown): FormattedSaveError {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   let inner = raw;
+  let errorCode: string | null = null;
+  let op: string | null = null;
+  let path: string | null = null;
+  let fields: string[] = [];
+  let databaseId: string | null = null;
+
   try {
-    const parsed = JSON.parse(raw) as { error?: string };
+    const parsed = JSON.parse(raw) as {
+      error?: string;
+      errorCode?: string | null;
+      operationType?: string;
+      path?: string | null;
+      fields?: string[];
+      databaseId?: string;
+    };
     if (typeof parsed.error === 'string') inner = parsed.error;
+    if (typeof parsed.errorCode === 'string' && parsed.errorCode) errorCode = parsed.errorCode;
+    if (typeof parsed.operationType === 'string' && parsed.operationType) op = parsed.operationType;
+    if (typeof parsed.path === 'string' && parsed.path) path = parsed.path;
+    if (Array.isArray(parsed.fields)) {
+      fields = parsed.fields.filter((f): f is string => typeof f === 'string').slice(0, 12);
+    }
+    if (typeof parsed.databaseId === 'string' && parsed.databaseId) databaseId = parsed.databaseId;
   } catch {
     // plain string error
   }
+
   const lower = inner.toLowerCase();
+  let message = 'Could not save changes. Your previous setting was restored.';
   if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
-    return 'Could not save changes — permission denied by database rules. Your previous setting was restored.';
+    errorCode = errorCode ?? 'permission-denied';
+    message =
+      'Could not save changes — permission denied by database rules. Your previous setting was restored.';
+  } else if (lower.includes('resource-exhausted') || lower.includes('quota')) {
+    errorCode = errorCode ?? 'resource-exhausted';
+    message = 'Could not save changes — daily cloud sync quota reached.';
+  } else if (lower.includes('invalid-argument') || lower.includes('exceeds the maximum allowed size')) {
+    errorCode = errorCode ?? 'invalid-argument';
+    message =
+      'Could not save changes — data format or size limit exceeded. Previous setting restored.';
+  } else if (lower.includes('unavailable') || lower.includes('offline') || lower.includes('network')) {
+    errorCode = errorCode ?? 'unavailable';
+    message = 'Offline — unable to reach cloud sync right now.';
   }
-  if (lower.includes('resource-exhausted') || lower.includes('quota')) {
-    return 'Could not save changes — daily cloud sync quota reached.';
+
+  const parts: string[] = [];
+  if (errorCode || op || path) {
+    parts.push([errorCode ?? 'error', op ? `on ${op}` : null, path].filter(Boolean).join(' '));
   }
-  if (lower.includes('invalid-argument') || lower.includes('exceeds the maximum allowed size')) {
-    return 'Could not save changes — data format or size limit exceeded. Previous setting restored.';
+  if (fields.length > 0) {
+    parts.push(`fields: ${fields.join(', ')}`);
   }
-  if (lower.includes('unavailable') || lower.includes('offline') || lower.includes('network')) {
-    return 'Offline — unable to reach cloud sync right now.';
+  if (databaseId) {
+    parts.push(`db: ${databaseId}`);
   }
-  return 'Could not save changes. Your previous setting was restored.';
+
+  return {
+    message,
+    details: parts.length > 0 ? parts.join(' | ') : null,
+  };
+}
+
+/**
+ * Turns a Firestore or network write error into a short, readable toast message.
+ */
+export function formatSaveError(err: unknown): string {
+  return formatSaveErrorWithDetails(err).message;
 }
 
 /**

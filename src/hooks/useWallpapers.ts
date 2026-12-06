@@ -374,7 +374,22 @@ export function useWallpapers(
         return { ok: true, id, storage: 'synced', dominantColor, palette };
       } catch (err) {
         try {
-          handleFirestoreError(err, OperationType.CREATE, path);
+          handleFirestoreError(err, OperationType.CREATE, path, [
+            'users.syncedWallpaperIds',
+            'id',
+            'ownerId',
+            'name',
+            'mime',
+            'width',
+            'height',
+            'dominantColor',
+            'palette',
+            'bytes',
+            'thumb',
+            'data',
+            'createdAt',
+            'updatedAt',
+          ]);
         } catch (wrapped) {
           return {
             ok: false,
@@ -412,7 +427,14 @@ export function useWallpapers(
         name: clean,
         updatedAt: serverTimestamp(),
       });
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/wallpapers/${id}`, [
+          'name',
+          'updatedAt',
+        ]);
+      }
     },
     [uid],
   );
@@ -433,7 +455,14 @@ export function useWallpapers(
         syncedWallpaperIds: nextIds,
         updatedAt: serverTimestamp(),
       });
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `users/${uid}/wallpapers/${id}`, [
+          'syncedWallpaperIds',
+          'updatedAt',
+        ]);
+      }
       await deleteSyncedCacheById(uid, id);
     },
     [uid, syncedMetas],
@@ -452,7 +481,14 @@ export function useWallpapers(
         syncedWallpaperIds: [],
         updatedAt: serverTimestamp(),
       });
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `users/${uid}/wallpapers`, [
+          'syncedWallpaperIds',
+          'updatedAt',
+        ]);
+      }
     }
     await clearUserSyncedCache(uid);
     await clearUserDeviceWallpapers(uid);

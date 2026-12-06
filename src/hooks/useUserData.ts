@@ -562,7 +562,7 @@ export function useUserData(uid: string | null, authReady: boolean) {
             bookmarksDefaultSort:
               d.bookmarksDefaultSort === 'alpha' || d.bookmarksDefaultSort === 'recent'
                 ? (d.bookmarksDefaultSort as BookmarkSortMode)
-                : 'manual',
+                : 'custom',
             bookmarksColumns:
               d.bookmarksColumns === '1' ||
               d.bookmarksColumns === '2' ||

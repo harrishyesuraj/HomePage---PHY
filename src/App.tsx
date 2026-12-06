@@ -32,7 +32,10 @@ import {
   resolveEffectiveWallpaper,
   validatePinnedShortcutInput,
 } from './utils/wallpaperUtils';
-import { createDebouncedPatchQueue, formatSaveError } from './utils/settingsSync';
+import {
+  createDebouncedPatchQueue,
+  formatSaveErrorWithDetails,
+} from './utils/settingsSync';
 import type { UserPreferencesPatch } from './lib/firestoreWrites';
 import {
   detectLegacyLocalStorageBookmarks,
@@ -155,7 +158,8 @@ export default function App() {
     () => readLocalStore().legacyDismissed,
   );
   const [dismissedMissingNotice, setDismissedMissingNotice] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; details?: string | null } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   // One-time per-load rotated wallpaper choice (when rotation mode is active & no per-device override)
   const [rotatedChoice, setRotatedChoice] = useState<WallpaperChoice | null>(null);
@@ -367,9 +371,14 @@ export default function App() {
     }
   }, [activeUid, syncedAppearance, contrast.textColor]);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 4000);
+  const showToast = useCallback((msg: string, details?: string | null) => {
+    const next = { message: msg, details: details ?? null };
+    setToast(next);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    const duration = details ? 10000 : 4000;
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((curr) => (curr === next ? null : curr));
+    }, duration);
   }, []);
 
   const flashSaved = useCallback(() => {
@@ -384,7 +393,8 @@ export default function App() {
         await data.updatePreferences(patch);
         flashSaved();
       } catch (err) {
-        showToast(formatSaveError(err));
+        const formatted = formatSaveErrorWithDetails(err);
+        showToast(formatted.message, formatted.details);
       }
     },
     [data.updatePreferences, flashSaved, showToast],
@@ -474,11 +484,17 @@ export default function App() {
         iconUrl: input.iconUrl,
       });
       if ('error' in res) return res.error;
-      await data.updatePreferences({ pinnedShortcuts: res.next });
-      flashSaved();
-      return null;
+      try {
+        await data.updatePreferences({ pinnedShortcuts: res.next });
+        flashSaved();
+        return null;
+      } catch (err) {
+        const formatted = formatSaveErrorWithDetails(err);
+        showToast(formatted.message, formatted.details);
+        return formatted.message;
+      }
     },
-    [pinnedShortcuts, data, flashSaved],
+    [pinnedShortcuts, data, flashSaved, showToast],
   );
 
   const handlePinToHome = useCallback(
@@ -516,11 +532,17 @@ export default function App() {
       const next = pinnedShortcuts.map((s) =>
         s.id === id ? { ...s, title: validated.title, url: validated.url } : s,
       );
-      await data.updatePreferences({ pinnedShortcuts: next });
-      flashSaved();
-      return null;
+      try {
+        await data.updatePreferences({ pinnedShortcuts: next });
+        flashSaved();
+        return null;
+      } catch (err) {
+        const formatted = formatSaveErrorWithDetails(err);
+        showToast(formatted.message, formatted.details);
+        return formatted.message;
+      }
     },
-    [pinnedShortcuts, data, flashSaved],
+    [pinnedShortcuts, data, flashSaved, showToast],
   );
 
   const handleRemovePinnedShortcut = useCallback(
@@ -528,18 +550,28 @@ export default function App() {
       const next = pinnedShortcuts
         .filter((s) => s.id !== id)
         .map((s, idx) => ({ ...s, order: idx }));
-      await data.updatePreferences({ pinnedShortcuts: next });
-      flashSaved();
+      try {
+        await data.updatePreferences({ pinnedShortcuts: next });
+        flashSaved();
+      } catch (err) {
+        const formatted = formatSaveErrorWithDetails(err);
+        showToast(formatted.message, formatted.details);
+      }
     },
-    [pinnedShortcuts, data, flashSaved],
+    [pinnedShortcuts, data, flashSaved, showToast],
   );
 
   const handleReorderPinnedShortcuts = useCallback(
     async (next: PinnedShortcut[]) => {
-      await data.updatePreferences({ pinnedShortcuts: next });
-      flashSaved();
+      try {
+        await data.updatePreferences({ pinnedShortcuts: next });
+        flashSaved();
+      } catch (err) {
+        const formatted = formatSaveErrorWithDetails(err);
+        showToast(formatted.message, formatted.details);
+      }
     },
-    [data, flashSaved],
+    [data, flashSaved, showToast],
   );
 
   const handleExportAppearance = useCallback(() => {
@@ -1205,9 +1237,39 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-16 right-4 z-50 glass-popover rounded-xl px-4 py-2.5 text-xs text-zinc-100"
+          className="fixed bottom-16 right-4 z-50 max-w-sm glass-popover rounded-xl px-4 py-2.5 text-xs text-zinc-100 shadow-xl"
         >
-          {toast}
+          <div className="flex items-start justify-between gap-3">
+            <span>{toast.message}</span>
+            {toast.details && (
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                aria-label="Dismiss notification"
+                className="text-zinc-400 hover:text-white shrink-0 leading-none px-1 cursor-pointer"
+              >
+                ×
+              </button>
+            )}
+          </div>
+          {toast.details && (
+            <details
+              className="mt-1.5 text-[11px] text-zinc-300"
+              onToggle={(e) => {
+                if ((e.currentTarget as HTMLDetailsElement).open && toastTimerRef.current) {
+                  window.clearTimeout(toastTimerRef.current);
+                  toastTimerRef.current = null;
+                }
+              }}
+            >
+              <summary className="cursor-pointer select-none text-zinc-400 hover:text-zinc-200">
+                Details
+              </summary>
+              <p className="mt-1 break-all font-mono text-[10px] leading-snug text-zinc-300 bg-black/30 rounded-md px-2 py-1.5 select-all">
+                {toast.details}
+              </p>
+            </details>
+          )}
         </div>
       )}
 

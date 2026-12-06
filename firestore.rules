@@ -56,6 +56,7 @@ service cloud.firestore {
           || url.matches('^https?://.+')
           || url.matches('^/api/favicon\\?.+')
           || url.matches('^/icons/.+')
+          || url.matches('^/wallpapers/.+')
         );
     }
 
@@ -203,7 +204,7 @@ service cloud.firestore {
         && (!('bookmarksFoldersDefault' in data) || (data.bookmarksFoldersDefault is string && data.bookmarksFoldersDefault in ['collapsed', 'expanded']))
         && (!('bookmarksShowFavicons' in data) || data.bookmarksShowFavicons is bool)
         && (!('bookmarksShowDomains' in data) || data.bookmarksShowDomains is bool)
-        && (!('bookmarksDefaultSort' in data) || (data.bookmarksDefaultSort is string && data.bookmarksDefaultSort in ['manual', 'alpha', 'recent']))
+        && (!('bookmarksDefaultSort' in data) || (data.bookmarksDefaultSort is string && data.bookmarksDefaultSort in ['custom', 'manual', 'alpha', 'recent']))
         && (!('bookmarksColumns' in data) || (data.bookmarksColumns is string && data.bookmarksColumns in ['auto', '1', '2', '3', '4']))
         && (!('contentWidth' in data) || (data.contentWidth is string && data.contentWidth in ['normal', 'wide', 'full']))
         && (!('uiDensity' in data) || (data.uiDensity is string && data.uiDensity in ['comfortable', 'compact']))
@@ -215,6 +216,117 @@ service cloud.firestore {
         && (!('surfaceStyle' in data) || (data.surfaceStyle is string && data.surfaceStyle in ['glass', 'frosted', 'solid']))
         && (!('showGreetingSubline' in data) || data.showGreetingSubline is bool)
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validates only the keys modified by an update request so existing user docs
+    // created under older schema versions (v1/v2/v3) are not blocked by untouched
+    // legacy fields when the owner changes a setting.
+    function isValidUserProfileUpdate(data, changed) {
+      return changed.hasOnly([
+          'accentColor', 'useCelsius', 'showClock', 'showGreeting',
+          'showNotes', 'showSearch', 'searchProvider', 'googleAppOrder',
+          'manualCity', 'manualLat', 'manualLon', 'legacyMigrated',
+          'lastChromeSyncAt', 'openLinksInNewTab', 'saveRecentPrompts',
+          'showWallpaperTuning', 'wallpaperPreset', 'glassOpacity', 'hiddenAiAgentIds',
+          'showLiveSuggestions', 'saveRecentSearches', 'voiceSearchLang', 'searchShortcuts',
+          'settingsVersion', 'searchEngineId', 'hiddenSearchEngineIds',
+          'customSearchEngines', 'searchOpenIn', 'searchBarPosition',
+          'greetingStyle', 'greetingNameOverride', 'greetingLanguage',
+          'clockFormat', 'showClockSeconds', 'pinnedShortcuts',
+          'appearance', 'customThemes', 'syncedWallpaperIds',
+          'bookmarksLoadBehavior', 'bookmarksFoldersDefault', 'bookmarksShowFavicons',
+          'bookmarksShowDomains', 'bookmarksDefaultSort', 'bookmarksColumns',
+          'contentWidth', 'uiDensity', 'textScale', 'reducedMotion',
+          'sectionOrder', 'launcherRows', 'themeFont', 'surfaceStyle',
+          'showGreetingSubline',
+          'updatedAt'
+        ])
+        && (!('accentColor' in changed) || (data.accentColor is string && data.accentColor.size() <= 20 && data.accentColor in ['indigo', 'emerald', 'violet', 'rose', 'amber', 'sky']))
+        && (!('useCelsius' in changed) || data.useCelsius is bool)
+        && (!('showClock' in changed) || data.showClock is bool)
+        && (!('showGreeting' in changed) || data.showGreeting is bool)
+        && (!('showNotes' in changed) || data.showNotes is bool)
+        && (!('showSearch' in changed) || data.showSearch is bool)
+        && (!('searchProvider' in changed) || (data.searchProvider is string && data.searchProvider.size() <= 20 && data.searchProvider in ['google', 'duckduckgo', 'bing', 'github']))
+        && (!('googleAppOrder' in changed) || isValidGoogleAppOrder(data.googleAppOrder))
+        && (!('manualCity' in changed) || (data.manualCity is string && data.manualCity.size() <= 120))
+        && (!('manualLat' in changed) || data.manualLat == null || (data.manualLat is number && data.manualLat >= -90 && data.manualLat <= 90))
+        && (!('manualLon' in changed) || data.manualLon == null || (data.manualLon is number && data.manualLon >= -180 && data.manualLon <= 180))
+        && (!('legacyMigrated' in changed) || data.legacyMigrated is bool)
+        && (!('lastChromeSyncAt' in changed) || isValidTimestampOrNull(data.lastChromeSyncAt))
+        && (!('openLinksInNewTab' in changed) || data.openLinksInNewTab is bool)
+        && (!('saveRecentPrompts' in changed) || data.saveRecentPrompts is bool)
+        && (!('showWallpaperTuning' in changed) || data.showWallpaperTuning is bool)
+        && (!('wallpaperPreset' in changed) || (data.wallpaperPreset is string && data.wallpaperPreset.size() <= 20 && data.wallpaperPreset in ['midnight', 'aurora', 'ocean', 'ember', 'graphite']))
+        && (!('glassOpacity' in changed) || (data.glassOpacity is number && data.glassOpacity >= 40 && data.glassOpacity <= 95))
+        && (!('hiddenAiAgentIds' in changed) || (data.hiddenAiAgentIds is list && data.hiddenAiAgentIds.size() <= 30 && (data.hiddenAiAgentIds.size() == 0 || (data.hiddenAiAgentIds[0] is string && data.hiddenAiAgentIds[0].size() <= 60))))
+        && (!('showLiveSuggestions' in changed) || data.showLiveSuggestions is bool)
+        && (!('saveRecentSearches' in changed) || data.saveRecentSearches is bool)
+        && (!('voiceSearchLang' in changed) || (data.voiceSearchLang is string && data.voiceSearchLang.size() <= 16 && data.voiceSearchLang in ['auto', 'en-IN', 'ta-IN', 'hi-IN', 'en-US']))
+        && (!('searchShortcuts' in changed) || (
+          data.searchShortcuts is list
+          && data.searchShortcuts.size() <= 40
+          && (data.searchShortcuts.size() == 0 || (
+            data.searchShortcuts[0] is map
+            && data.searchShortcuts[0].keys().hasAll(['id', 'prefix', 'name', 'urlTemplate'])
+            && data.searchShortcuts[0].keys().hasOnly(['id', 'prefix', 'name', 'urlTemplate', 'agentId'])
+            && data.searchShortcuts[0].id is string && data.searchShortcuts[0].id.size() >= 1 && data.searchShortcuts[0].id.size() <= 64
+            && data.searchShortcuts[0].prefix is string && data.searchShortcuts[0].prefix.size() >= 1 && data.searchShortcuts[0].prefix.size() <= 16
+            && data.searchShortcuts[0].name is string && data.searchShortcuts[0].name.size() >= 1 && data.searchShortcuts[0].name.size() <= 40
+            && data.searchShortcuts[0].urlTemplate is string && data.searchShortcuts[0].urlTemplate.size() <= 2048
+          ))
+        ))
+        && (!('settingsVersion' in changed) || (data.settingsVersion is number && data.settingsVersion >= 1 && data.settingsVersion <= 100))
+        && (!('searchEngineId' in changed) || (data.searchEngineId is string && data.searchEngineId.size() >= 1 && data.searchEngineId.size() <= 64))
+        && (!('hiddenSearchEngineIds' in changed) || (
+          data.hiddenSearchEngineIds is list
+          && data.hiddenSearchEngineIds.size() <= 20
+          && (data.hiddenSearchEngineIds.size() == 0 || (data.hiddenSearchEngineIds[0] is string && data.hiddenSearchEngineIds[0].size() <= 64))
+        ))
+        && (!('customSearchEngines' in changed) || (
+          data.customSearchEngines is list
+          && data.customSearchEngines.size() <= 30
+          && (data.customSearchEngines.size() == 0 || (
+            data.customSearchEngines[0] is map
+            && data.customSearchEngines[0].keys().hasAll(['id', 'name', 'urlTemplate', 'iconUrl'])
+            && data.customSearchEngines[0].keys().hasOnly(['id', 'name', 'urlTemplate', 'iconUrl'])
+            && data.customSearchEngines[0].id is string && data.customSearchEngines[0].id.size() >= 1 && data.customSearchEngines[0].id.size() <= 64
+            && data.customSearchEngines[0].name is string && data.customSearchEngines[0].name.size() >= 1 && data.customSearchEngines[0].name.size() <= 40
+            && data.customSearchEngines[0].urlTemplate is string && data.customSearchEngines[0].urlTemplate.size() >= 12 && data.customSearchEngines[0].urlTemplate.size() <= 2048 && data.customSearchEngines[0].urlTemplate.matches('^https://.+')
+            && isValidOptionalUrl(data.customSearchEngines[0].iconUrl)
+          ))
+        ))
+        && (!('searchOpenIn' in changed) || (data.searchOpenIn is string && data.searchOpenIn.size() <= 16 && data.searchOpenIn in ['default', 'same-tab', 'new-tab']))
+        && (!('searchBarPosition' in changed) || (data.searchBarPosition is string && data.searchBarPosition.size() <= 24 && data.searchBarPosition in ['top', 'below-launcher', 'below-bookmarks', 'bottom']))
+        && (!('greetingStyle' in changed) || (data.greetingStyle is string && data.greetingStyle in ['hero', 'small']))
+        && (!('greetingNameOverride' in changed) || (data.greetingNameOverride is string && data.greetingNameOverride.size() <= 40))
+        && (!('greetingLanguage' in changed) || (data.greetingLanguage is string && data.greetingLanguage in ['en', 'ta']))
+        && (!('clockFormat' in changed) || (data.clockFormat is string && data.clockFormat in ['12h', '24h']))
+        && (!('showClockSeconds' in changed) || data.showClockSeconds is bool)
+        && (!('pinnedShortcuts' in changed) || isValidPinnedShortcuts(data.pinnedShortcuts))
+        && (!('appearance' in changed) || isValidAppearance(data.appearance))
+        && (!('customThemes' in changed) || isValidCustomThemes(data.customThemes))
+        && (!('syncedWallpaperIds' in changed) || (
+          data.syncedWallpaperIds is list
+          && data.syncedWallpaperIds.size() <= 8
+          && (data.syncedWallpaperIds.size() == 0 || isValidId(data.syncedWallpaperIds[0]))
+        ))
+        && (!('bookmarksLoadBehavior' in changed) || (data.bookmarksLoadBehavior is string && data.bookmarksLoadBehavior in ['closed', 'remember', 'open']))
+        && (!('bookmarksFoldersDefault' in changed) || (data.bookmarksFoldersDefault is string && data.bookmarksFoldersDefault in ['collapsed', 'expanded']))
+        && (!('bookmarksShowFavicons' in changed) || data.bookmarksShowFavicons is bool)
+        && (!('bookmarksShowDomains' in changed) || data.bookmarksShowDomains is bool)
+        && (!('bookmarksDefaultSort' in changed) || (data.bookmarksDefaultSort is string && data.bookmarksDefaultSort in ['custom', 'manual', 'alpha', 'recent']))
+        && (!('bookmarksColumns' in changed) || (data.bookmarksColumns is string && data.bookmarksColumns in ['auto', '1', '2', '3', '4']))
+        && (!('contentWidth' in changed) || (data.contentWidth is string && data.contentWidth in ['normal', 'wide', 'full']))
+        && (!('uiDensity' in changed) || (data.uiDensity is string && data.uiDensity in ['comfortable', 'compact']))
+        && (!('textScale' in changed) || (data.textScale is string && data.textScale in ['sm', 'md', 'lg']))
+        && (!('reducedMotion' in changed) || data.reducedMotion is bool)
+        && (!('sectionOrder' in changed) || (data.sectionOrder is list && data.sectionOrder.size() <= 5))
+        && (!('launcherRows' in changed) || (data.launcherRows is number && data.launcherRows >= 1 && data.launcherRows <= 4))
+        && (!('themeFont' in changed) || (data.themeFont is string && data.themeFont in ['jakarta', 'dm-sans', 'system']))
+        && (!('surfaceStyle' in changed) || (data.surfaceStyle is string && data.surfaceStyle in ['glass', 'frosted', 'solid']))
+        && (!('showGreetingSubline' in changed) || data.showGreetingSubline is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -231,7 +343,7 @@ service cloud.firestore {
           && list[0].keys().hasOnly(['id', 'title', 'url', 'iconUrl', 'order'])
           && isValidId(list[0].id)
           && list[0].title is string && list[0].title.size() >= 1 && list[0].title.size() <= 40
-          && list[0].url is string && list[0].url.size() >= 10 && list[0].url.size() <= 2048 && list[0].url.matches('^https://.+')
+          && isValidHttpUrl(list[0].url)
           && isValidOptionalUrl(list[0].iconUrl)
           && list[0].order is number && list[0].order >= 0 && list[0].order <= 1000
         ));
@@ -631,35 +743,10 @@ service cloud.firestore {
 
       allow update: if isVerifiedOwner(userId)
         && isValidId(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+        && (!('uid' in existing()) || (incoming().uid == existing().uid && incoming().uid == userId))
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
-        && (
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'accentColor', 'useCelsius', 'showClock', 'showGreeting',
-            'showNotes', 'showSearch', 'searchProvider',
-            'openLinksInNewTab', 'saveRecentPrompts', 'showWallpaperTuning',
-            'wallpaperPreset', 'glassOpacity', 'hiddenAiAgentIds',
-            'showLiveSuggestions', 'saveRecentSearches', 'voiceSearchLang', 'searchShortcuts',
-            'settingsVersion', 'searchEngineId', 'hiddenSearchEngineIds',
-            'customSearchEngines', 'searchOpenIn', 'searchBarPosition',
-            'greetingStyle', 'greetingNameOverride', 'greetingLanguage',
-            'clockFormat', 'showClockSeconds', 'pinnedShortcuts',
-            'appearance', 'customThemes', 'syncedWallpaperIds',
-            'bookmarksLoadBehavior', 'bookmarksFoldersDefault', 'bookmarksShowFavicons',
-            'bookmarksShowDomains', 'bookmarksDefaultSort', 'bookmarksColumns',
-            'contentWidth', 'uiDensity', 'textScale', 'reducedMotion',
-            'sectionOrder', 'launcherRows', 'themeFont', 'surfaceStyle',
-            'showGreetingSubline',
-            'updatedAt'
-          ])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['googleAppOrder', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['manualCity', 'manualLat', 'manualLon', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['legacyMigrated', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['lastChromeSyncAt', 'updatedAt'])
-          || incoming().diff(existing()).affectedKeys().hasOnly(['syncedWallpaperIds', 'updatedAt'])
-        );
+        && isValidUserProfileUpdate(incoming(), incoming().diff(existing()).affectedKeys());
 
       allow delete: if false;
 

@@ -13,7 +13,10 @@ import { cloneDefaultSearchShortcuts } from '../data/searchShortcuts';
 import { ensureHttpUrl, normalizeUrl } from '../utils/urlAndBookmarks';
 import { buildDefaultAppearance } from '../data/themePresets';
 import { SETTINGS_VERSION_V3 } from '../utils/wallpaperUtils';
-import { sanitizeAppearanceForFirestore } from '../utils/settingsSync';
+import {
+  sanitizeAppearanceForFirestore,
+  sanitizeCustomThemesForFirestore,
+} from '../utils/settingsSync';
 import type {
   AccentColor,
   AppearanceSettings,
@@ -112,52 +115,53 @@ export function timestampOrNullToMillis(value: unknown): number | null {
 
 export async function createDefaultUserProfile(uid: string): Promise<void> {
   const path = `users/${uid}`;
+  const payload = {
+    uid,
+    accentColor: 'indigo',
+    useCelsius: true,
+    showClock: true,
+    showGreeting: true,
+    showNotes: false,
+    showSearch: true,
+    searchProvider: 'google',
+    googleAppOrder: DEFAULT_GOOGLE_APP_ORDER,
+    manualCity: '',
+    manualLat: null,
+    manualLon: null,
+    legacyMigrated: false,
+    lastChromeSyncAt: null,
+    openLinksInNewTab: false,
+    saveRecentPrompts: false,
+    showWallpaperTuning: false,
+    wallpaperPreset: 'midnight',
+    glassOpacity: 72,
+    hiddenAiAgentIds: [],
+    showLiveSuggestions: true,
+    saveRecentSearches: false,
+    voiceSearchLang: 'auto',
+    searchShortcuts: cloneDefaultSearchShortcuts(),
+    settingsVersion: SETTINGS_VERSION_V3,
+    searchEngineId: DEFAULT_SEARCH_ENGINE_ID,
+    hiddenSearchEngineIds: [],
+    customSearchEngines: [],
+    searchOpenIn: 'default',
+    searchBarPosition: 'top',
+    greetingStyle: 'hero',
+    greetingNameOverride: '',
+    greetingLanguage: 'en',
+    clockFormat: '12h',
+    showClockSeconds: false,
+    pinnedShortcuts: [],
+    appearance: buildDefaultAppearance(),
+    customThemes: [],
+    syncedWallpaperIds: [],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
   try {
-    await setDoc(doc(db, 'users', uid), {
-      uid,
-      accentColor: 'indigo',
-      useCelsius: true,
-      showClock: true,
-      showGreeting: true,
-      showNotes: false,
-      showSearch: true,
-      searchProvider: 'google',
-      googleAppOrder: DEFAULT_GOOGLE_APP_ORDER,
-      manualCity: '',
-      manualLat: null,
-      manualLon: null,
-      legacyMigrated: false,
-      lastChromeSyncAt: null,
-      openLinksInNewTab: false,
-      saveRecentPrompts: false,
-      showWallpaperTuning: false,
-      wallpaperPreset: 'midnight',
-      glassOpacity: 72,
-      hiddenAiAgentIds: [],
-      showLiveSuggestions: true,
-      saveRecentSearches: false,
-      voiceSearchLang: 'auto',
-      searchShortcuts: cloneDefaultSearchShortcuts(),
-      settingsVersion: SETTINGS_VERSION_V3,
-      searchEngineId: DEFAULT_SEARCH_ENGINE_ID,
-      hiddenSearchEngineIds: [],
-      customSearchEngines: [],
-      searchOpenIn: 'default',
-      searchBarPosition: 'top',
-      greetingStyle: 'hero',
-      greetingNameOverride: '',
-      greetingLanguage: 'en',
-      clockFormat: '12h',
-      showClockSeconds: false,
-      pinnedShortcuts: [],
-      appearance: buildDefaultAppearance(),
-      customThemes: [],
-      syncedWallpaperIds: [],
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'users', uid), payload);
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
+    handleFirestoreError(err, OperationType.CREATE, path, Object.keys(payload));
   }
 }
 
@@ -169,19 +173,25 @@ export async function writeUserPreferences(
   const cleanPayload: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) continue;
-    cleanPayload[k] =
-      k === 'appearance' && v && typeof v === 'object'
-        ? sanitizeAppearanceForFirestore(v as AppearanceSettings)
-        : v;
+    if (k === 'appearance' && v && typeof v === 'object') {
+      cleanPayload[k] = sanitizeAppearanceForFirestore(v as AppearanceSettings);
+    } else if (k === 'customThemes' && Array.isArray(v)) {
+      cleanPayload[k] = sanitizeCustomThemesForFirestore(v as SavedCustomTheme[]);
+    } else if (k === 'greetingNameOverride' && typeof v === 'string') {
+      cleanPayload[k] = v.slice(0, 40);
+    } else {
+      cleanPayload[k] = v;
+    }
   }
-  if (Object.keys(cleanPayload).length === 0) return;
+  const keys = Object.keys(cleanPayload);
+  if (keys.length === 0) return;
   try {
     await updateDoc(doc(db, 'users', uid), {
       ...cleanPayload,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
+    handleFirestoreError(err, OperationType.UPDATE, path, [...keys, 'updatedAt']);
   }
 }
 
@@ -193,7 +203,7 @@ export async function writeGoogleAppOrder(uid: string, order: string[]): Promise
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
+    handleFirestoreError(err, OperationType.UPDATE, path, ['googleAppOrder', 'updatedAt']);
   }
 }
 
@@ -212,7 +222,12 @@ export async function writeManualCity(
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
+    handleFirestoreError(err, OperationType.UPDATE, path, [
+      'manualCity',
+      'manualLat',
+      'manualLon',
+      'updatedAt',
+    ]);
   }
 }
 
@@ -224,7 +239,7 @@ export async function writeLegacyMigrated(uid: string): Promise<void> {
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
+    handleFirestoreError(err, OperationType.UPDATE, path, ['legacyMigrated', 'updatedAt']);
   }
 }
 
