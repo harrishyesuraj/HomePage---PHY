@@ -21,7 +21,12 @@ import {
   writeLegacyMigrated,
   writeManualCity,
   writeUserPreferences,
+  type UserPreferencesPatch,
 } from '../lib/firestoreWrites';
+import {
+  sanitizeAppearanceForFirestore,
+  shouldAcceptRemoteProfileSnapshot,
+} from '../utils/settingsSync';
 import {
   commitChromeSyncPreview,
   ensureFolderPathOps,
@@ -34,19 +39,254 @@ import { ensureHttpUrl, normalizeUrl } from '../utils/urlAndBookmarks';
 import { splitFolderPath } from '../utils/chromeBranchSync';
 import type {
   AccentColor,
+  AppearanceSettings,
   BookmarkBaseSnapshot,
   BookmarkItem,
   ChromeSnapshotPayload,
   ChromeSyncPreview,
+  ClockFormat,
   ConflictChoice,
   CustomAppItem,
+  CustomSearchEngine,
   FolderBaseSnapshot,
   FolderItem,
+  GreetingLanguage,
+  GreetingStyle,
   ImportedBookmarkEntry,
+  PinnedShortcut,
+  SavedCustomTheme,
+  SearchBarPosition,
+  SearchOpenInMode,
   SearchProvider,
+  SearchShortcut,
+  BookmarkSortMode,
+  BookmarksColumnsMode,
+  BookmarksFoldersDefault,
+  BookmarksLoadBehavior,
+  ContentWidthMode,
+  SectionId,
+  SurfaceStyle,
+  TextScale,
+  ThemeFont,
+  UiDensity,
   UserProfile,
+  VoiceSearchLang,
   WallpaperPreset,
 } from '../types';
+import { DEFAULT_SEARCH_ENGINE_ID } from '../data/searchEngines';
+import { cloneDefaultSearchShortcuts } from '../data/searchShortcuts';
+import { buildDefaultAppearance } from '../data/themePresets';
+import {
+  buildSettingsMigrationPatch,
+  isValidHttpsEngineTemplate,
+} from '../utils/webSearch';
+import {
+  buildV3AppearanceFromLegacy,
+  MAX_CUSTOM_THEMES,
+  MAX_PINNED_SHORTCUTS,
+  MAX_SYNCED_WALLPAPERS,
+  SETTINGS_VERSION_V3,
+} from '../utils/wallpaperUtils';
+
+const VALID_VOICE_LANGS = new Set<string>(['auto', 'en-IN', 'ta-IN', 'hi-IN', 'en-US']);
+const VALID_SEARCH_OPEN_IN = new Set<string>(['default', 'same-tab', 'new-tab']);
+const VALID_SEARCH_POSITIONS = new Set<string>([
+  'top',
+  'below-launcher',
+  'below-bookmarks',
+  'bottom',
+]);
+
+function parseCustomSearchEngines(raw: unknown): CustomSearchEngine[] {
+  if (!Array.isArray(raw)) return [];
+  const parsed: CustomSearchEngine[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    if (
+      typeof r.id === 'string' &&
+      typeof r.name === 'string' &&
+      typeof r.urlTemplate === 'string' &&
+      r.id.trim() &&
+      r.name.trim() &&
+      isValidHttpsEngineTemplate(r.urlTemplate)
+    ) {
+      parsed.push({
+        id: r.id.trim().slice(0, 64),
+        name: r.name.trim().slice(0, 40),
+        urlTemplate: r.urlTemplate.trim().slice(0, 2048),
+        iconUrl: typeof r.iconUrl === 'string' ? r.iconUrl.trim().slice(0, 2048) : '',
+      });
+    }
+    if (parsed.length >= 30) break;
+  }
+  return parsed;
+}
+
+function parseSearchShortcuts(raw: unknown): SearchShortcut[] {
+  if (!Array.isArray(raw)) return cloneDefaultSearchShortcuts();
+  const parsed: SearchShortcut[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    if (
+      typeof r.id === 'string' &&
+      typeof r.prefix === 'string' &&
+      typeof r.name === 'string' &&
+      typeof r.urlTemplate === 'string' &&
+      r.id.trim() &&
+      r.prefix.trim() &&
+      r.name.trim()
+    ) {
+      const entry: SearchShortcut = {
+        id: r.id.trim().slice(0, 64),
+        prefix: r.prefix.trim().toLowerCase().slice(0, 16),
+        name: r.name.trim().slice(0, 40),
+        urlTemplate: r.urlTemplate.trim().slice(0, 2048),
+      };
+      if (typeof r.agentId === 'string' && r.agentId.trim()) {
+        entry.agentId = r.agentId.trim().slice(0, 64);
+      }
+      parsed.push(entry);
+    }
+    if (parsed.length >= 40) break;
+  }
+  return parsed;
+}
+
+function parsePinnedShortcuts(raw: unknown): PinnedShortcut[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PinnedShortcut[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    if (
+      typeof r.id === 'string' &&
+      typeof r.title === 'string' &&
+      typeof r.url === 'string' &&
+      r.id.trim() &&
+      r.title.trim() &&
+      r.url.startsWith('https://')
+    ) {
+      out.push({
+        id: r.id.trim().slice(0, 64),
+        title: r.title.trim().slice(0, 40),
+        url: r.url.trim().slice(0, 2048),
+        iconUrl: typeof r.iconUrl === 'string' ? r.iconUrl.trim().slice(0, 2048) : '',
+        order: typeof r.order === 'number' ? r.order : out.length,
+      });
+    }
+    if (out.length >= MAX_PINNED_SHORTCUTS) break;
+  }
+  return out.sort((a, b) => a.order - b.order);
+}
+
+function parseAppearance(raw: unknown, fallback: AppearanceSettings): AppearanceSettings {
+  if (!raw || typeof raw !== 'object') return fallback;
+  const r = raw as Record<string, unknown>;
+  const adj = (r.adjustments as Record<string, unknown> | undefined) ?? {};
+  const glass = (r.glass as Record<string, unknown> | undefined) ?? {};
+  const pal = (r.palette as Record<string, unknown> | undefined) ?? {};
+  const sec = (r.sectionVisibility as Record<string, unknown> | undefined) ?? {};
+  const wp = (r.wallpaper as Record<string, unknown> | undefined) ?? fallback.wallpaper;
+  return {
+    selectedThemeId:
+      typeof r.selectedThemeId === 'string' && r.selectedThemeId.trim()
+        ? r.selectedThemeId.trim().slice(0, 64)
+        : fallback.selectedThemeId,
+    wallpaper: (wp && typeof wp === 'object' && 'type' in wp
+      ? wp
+      : fallback.wallpaper) as AppearanceSettings['wallpaper'],
+    adjustments: {
+      blur: typeof adj.blur === 'number' ? Math.min(24, Math.max(0, adj.blur)) : fallback.adjustments.blur,
+      dim: typeof adj.dim === 'number' ? Math.min(85, Math.max(0, adj.dim)) : fallback.adjustments.dim,
+      brightness:
+        typeof adj.brightness === 'number'
+          ? Math.min(130, Math.max(60, adj.brightness))
+          : fallback.adjustments.brightness,
+      position:
+        adj.position === 'cover' || adj.position === 'center' || adj.position === 'top'
+          ? adj.position
+          : fallback.adjustments.position,
+    },
+    glass: {
+      opacity:
+        typeof glass.opacity === 'number'
+          ? Math.min(95, Math.max(40, glass.opacity))
+          : fallback.glass.opacity,
+      blur:
+        typeof glass.blur === 'number'
+          ? Math.min(36, Math.max(8, glass.blur))
+          : fallback.glass.blur,
+      radius:
+        typeof glass.radius === 'number'
+          ? Math.min(28, Math.max(10, glass.radius))
+          : fallback.glass.radius,
+    },
+    palette: {
+      mode:
+        pal.mode === 'auto' || pal.mode === 'palette' || pal.mode === 'manual'
+          ? pal.mode
+          : fallback.palette.mode,
+      matchWallpaper:
+        typeof pal.matchWallpaper === 'boolean'
+          ? pal.matchWallpaper
+          : fallback.palette.matchWallpaper,
+      backgroundColor:
+        typeof pal.backgroundColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(pal.backgroundColor)
+          ? pal.backgroundColor
+          : fallback.palette.backgroundColor,
+      accentHex:
+        typeof pal.accentHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(pal.accentHex)
+          ? pal.accentHex
+          : fallback.palette.accentHex,
+      surfaceTint:
+        typeof pal.surfaceTint === 'string' && /^#[0-9a-fA-F]{6}$/.test(pal.surfaceTint)
+          ? pal.surfaceTint
+          : fallback.palette.surfaceTint,
+      textMode:
+        pal.textMode === 'auto' || pal.textMode === 'light' || pal.textMode === 'dark'
+          ? pal.textMode
+          : fallback.palette.textMode,
+      swatches: Array.isArray(pal.swatches)
+        ? pal.swatches.filter((x): x is string => typeof x === 'string').slice(0, 5)
+        : fallback.palette.swatches,
+    },
+    favoriteWallpaperKeys: Array.isArray(r.favoriteWallpaperKeys)
+      ? r.favoriteWallpaperKeys.filter((x): x is string => typeof x === 'string').slice(0, 60)
+      : [],
+    rotationMode:
+      r.rotationMode === 'off' || r.rotationMode === 'daily' || r.rotationMode === 'new-tab'
+        ? r.rotationMode
+        : 'off',
+    rotationPool:
+      r.rotationPool === 'presets' || r.rotationPool === 'library' || r.rotationPool === 'favorites'
+        ? r.rotationPool
+        : 'presets',
+    perWallpaperAdjustments:
+      r.perWallpaperAdjustments && typeof r.perWallpaperAdjustments === 'object'
+        ? (r.perWallpaperAdjustments as AppearanceSettings['perWallpaperAdjustments'])
+        : {},
+    perWallpaperPalettes:
+      r.perWallpaperPalettes && typeof r.perWallpaperPalettes === 'object'
+        ? (r.perWallpaperPalettes as AppearanceSettings['perWallpaperPalettes'])
+        : {},
+    showShortcuts: typeof r.showShortcuts === 'boolean' ? r.showShortcuts : true,
+    shortcutsExpanded: typeof r.shortcutsExpanded === 'boolean' ? r.shortcutsExpanded : false,
+    sectionVisibility: {
+      apps: typeof sec.apps === 'boolean' ? sec.apps : true,
+      bookmarks: typeof sec.bookmarks === 'boolean' ? sec.bookmarks : true,
+      aiAgents: typeof sec.aiAgents === 'boolean' ? sec.aiAgents : true,
+    },
+  };
+}
+
+function parseCustomThemes(raw: unknown): SavedCustomTheme[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is SavedCustomTheme => Boolean(item && typeof item === 'object' && 'id' in item && 'name' in item))
+    .slice(0, MAX_CUSTOM_THEMES);
+}
 
 const MAX_SYNC_DOCS = 5000;
 
@@ -76,16 +316,31 @@ export function useUserData(uid: string | null, authReady: boolean) {
   const [loading, setLoading] = useState(true);
   const [syncError, setSyncError] = useState<string | null>(null);
   const profileBootstrappedRef = useRef<string | null>(null);
+  const profileMigratedRef = useRef<string | null>(null);
+
+  const profileRef = useRef<UserProfile | null>(null);
+  const inFlightWritesRef = useRef(0);
+  const lastLocalMutationAtRef = useRef(0);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
 
   useEffect(() => {
     if (!authReady) return;
     if (!uid) {
       setProfile(null);
+      profileRef.current = null;
       setAllBookmarks([]);
       setAllFolders([]);
       setAllCustomApps([]);
       setLoading(false);
+      inFlightWritesRef.current = 0;
+      lastLocalMutationAtRef.current = 0;
+      setLastSyncedAt(null);
       profileBootstrappedRef.current = null;
+      profileMigratedRef.current = null;
       return;
     }
 
@@ -118,7 +373,7 @@ export function useUserData(uid: string | null, authReady: boolean) {
             showClock: true,
             showGreeting: true,
             showNotes: false,
-            showSearch: false,
+            showSearch: true,
             searchProvider: 'google',
             googleAppOrder: DEFAULT_GOOGLE_APP_ORDER,
             manualCity: '',
@@ -132,11 +387,91 @@ export function useUserData(uid: string | null, authReady: boolean) {
             wallpaperPreset: 'midnight',
             glassOpacity: 72,
             hiddenAiAgentIds: [],
+            showLiveSuggestions: true,
+            saveRecentSearches: false,
+            voiceSearchLang: 'auto',
+            searchShortcuts: cloneDefaultSearchShortcuts(),
+            settingsVersion: SETTINGS_VERSION_V3,
+            searchEngineId: DEFAULT_SEARCH_ENGINE_ID,
+            hiddenSearchEngineIds: [],
+            customSearchEngines: [],
+            searchOpenIn: 'default',
+            searchBarPosition: 'top',
+            greetingStyle: 'hero',
+            greetingNameOverride: '',
+            greetingLanguage: 'en',
+            clockFormat: '12h',
+            showClockSeconds: false,
+            pinnedShortcuts: [],
+            appearance: buildDefaultAppearance(),
+            customThemes: [],
+            syncedWallpaperIds: [],
             createdAt: Date.now(),
             updatedAt: Date.now(),
           });
         } else {
           const d = snap.data();
+          const remoteUpdatedAt = timestampToMillis(d.updatedAt, 0);
+          const accept = shouldAcceptRemoteProfileSnapshot({
+            hasPendingWrites: snap.metadata.hasPendingWrites,
+            fromCache: snap.metadata.fromCache,
+            remoteUpdatedAt,
+            inFlightCount: inFlightWritesRef.current,
+            lastLocalMutationAt: lastLocalMutationAtRef.current,
+            hasLocalProfile: profileRef.current !== null,
+          });
+          if (!accept) {
+            markReady('profile');
+            return;
+          }
+
+          const legacyFallbackAppearance = buildV3AppearanceFromLegacy(d);
+          const v2Patch = buildSettingsMigrationPatch(d);
+          const currentVer = typeof d.settingsVersion === 'number' ? d.settingsVersion : 1;
+          const needsV3 = currentVer < SETTINGS_VERSION_V3 || !d.appearance;
+          const hydratedAppearance = parseAppearance(d.appearance, legacyFallbackAppearance);
+          const hydratedShortcuts = parsePinnedShortcuts(d.pinnedShortcuts);
+          const hydratedCustomThemes = parseCustomThemes(d.customThemes);
+          const hydratedSyncedIds = Array.isArray(d.syncedWallpaperIds)
+            ? d.syncedWallpaperIds.filter((x): x is string => typeof x === 'string').slice(0, MAX_SYNCED_WALLPAPERS)
+            : [];
+          const greetingStyle: GreetingStyle = d.greetingStyle === 'small' ? 'small' : 'hero';
+          const greetingNameOverride =
+            typeof d.greetingNameOverride === 'string' ? d.greetingNameOverride.slice(0, 40) : '';
+          const greetingLanguage: GreetingLanguage = d.greetingLanguage === 'ta' ? 'ta' : 'en';
+          const clockFormat: ClockFormat = d.clockFormat === '24h' ? '24h' : '12h';
+          const showClockSeconds = Boolean(d.showClockSeconds ?? false);
+
+          // Only run one-time migration on a confirmed server snapshot (never from stale cache)
+          // so a second device's saved theme/wallpaper is never overwritten by legacy defaults.
+          if (
+            (v2Patch || needsV3) &&
+            !snap.metadata.fromCache &&
+            !snap.metadata.hasPendingWrites &&
+            profileMigratedRef.current !== uid
+          ) {
+            profileMigratedRef.current = uid;
+            const migPayload: UserPreferencesPatch = {
+              ...(v2Patch ?? {}),
+              settingsVersion: SETTINGS_VERSION_V3,
+            };
+            if (d.greetingStyle === undefined) migPayload.greetingStyle = greetingStyle;
+            if (d.greetingNameOverride === undefined) migPayload.greetingNameOverride = greetingNameOverride;
+            if (d.greetingLanguage === undefined) migPayload.greetingLanguage = greetingLanguage;
+            if (d.clockFormat === undefined) migPayload.clockFormat = clockFormat;
+            if (d.showClockSeconds === undefined) migPayload.showClockSeconds = showClockSeconds;
+            if (d.pinnedShortcuts === undefined) migPayload.pinnedShortcuts = hydratedShortcuts;
+            if (d.appearance === undefined) migPayload.appearance = hydratedAppearance;
+            if (d.customThemes === undefined) migPayload.customThemes = hydratedCustomThemes;
+            if (d.syncedWallpaperIds === undefined) migPayload.syncedWallpaperIds = hydratedSyncedIds;
+            writeUserPreferences(uid, migPayload).catch(() => {
+              // Offline or transient write failure — local hydrated state already uses migrated defaults
+            });
+          }
+          if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
+            setLastSyncedAt(Date.now());
+          }
+          const migrationPatch = v2Patch;
           const rawOpacity = typeof d.glassOpacity === 'number' ? d.glassOpacity : 72;
           setProfile({
             uid: String(d.uid ?? uid),
@@ -145,7 +480,9 @@ export function useUserData(uid: string | null, authReady: boolean) {
             showClock: Boolean(d.showClock ?? true),
             showGreeting: Boolean(d.showGreeting ?? true),
             showNotes: Boolean(d.showNotes ?? false),
-            showSearch: Boolean(d.showSearch ?? false),
+            showSearch: migrationPatch
+              ? Boolean(migrationPatch.showSearch)
+              : Boolean(d.showSearch ?? true),
             searchProvider: (d.searchProvider as SearchProvider) ?? 'google',
             googleAppOrder: Array.isArray(d.googleAppOrder)
               ? d.googleAppOrder.filter((x): x is string => typeof x === 'string')
@@ -167,8 +504,102 @@ export function useUserData(uid: string | null, authReady: boolean) {
             hiddenAiAgentIds: Array.isArray(d.hiddenAiAgentIds)
               ? d.hiddenAiAgentIds.filter((x): x is string => typeof x === 'string')
               : [],
+            showLiveSuggestions:
+              typeof d.showLiveSuggestions === 'boolean' ? d.showLiveSuggestions : true,
+            saveRecentSearches: Boolean(d.saveRecentSearches ?? false),
+            voiceSearchLang: VALID_VOICE_LANGS.has(String(d.voiceSearchLang))
+              ? (d.voiceSearchLang as VoiceSearchLang)
+              : 'auto',
+            searchShortcuts:
+              d.searchShortcuts !== undefined
+                ? parseSearchShortcuts(d.searchShortcuts)
+                : cloneDefaultSearchShortcuts(),
+            settingsVersion: SETTINGS_VERSION_V3,
+            searchEngineId: migrationPatch
+              ? migrationPatch.searchEngineId
+              : typeof d.searchEngineId === 'string' && d.searchEngineId.trim()
+                ? d.searchEngineId.trim().slice(0, 64)
+                : DEFAULT_SEARCH_ENGINE_ID,
+            hiddenSearchEngineIds: migrationPatch
+              ? migrationPatch.hiddenSearchEngineIds
+              : Array.isArray(d.hiddenSearchEngineIds)
+                ? d.hiddenSearchEngineIds.filter((x): x is string => typeof x === 'string')
+                : [],
+            customSearchEngines: migrationPatch
+              ? migrationPatch.customSearchEngines
+              : parseCustomSearchEngines(d.customSearchEngines),
+            searchOpenIn: migrationPatch
+              ? migrationPatch.searchOpenIn
+              : VALID_SEARCH_OPEN_IN.has(String(d.searchOpenIn))
+                ? (d.searchOpenIn as SearchOpenInMode)
+                : 'default',
+            searchBarPosition: migrationPatch
+              ? migrationPatch.searchBarPosition
+              : VALID_SEARCH_POSITIONS.has(String(d.searchBarPosition))
+                ? (d.searchBarPosition as SearchBarPosition)
+                : 'top',
+            greetingStyle,
+            greetingNameOverride,
+            greetingLanguage,
+            clockFormat,
+            showClockSeconds,
+            pinnedShortcuts: hydratedShortcuts,
+            appearance: hydratedAppearance,
+            customThemes: hydratedCustomThemes,
+            syncedWallpaperIds: hydratedSyncedIds,
+            bookmarksLoadBehavior:
+              d.bookmarksLoadBehavior === 'remember' || d.bookmarksLoadBehavior === 'open'
+                ? (d.bookmarksLoadBehavior as BookmarksLoadBehavior)
+                : 'closed',
+            bookmarksFoldersDefault:
+              d.bookmarksFoldersDefault === 'expanded'
+                ? ('expanded' as BookmarksFoldersDefault)
+                : 'collapsed',
+            bookmarksShowFavicons:
+              typeof d.bookmarksShowFavicons === 'boolean' ? d.bookmarksShowFavicons : true,
+            bookmarksShowDomains:
+              typeof d.bookmarksShowDomains === 'boolean' ? d.bookmarksShowDomains : true,
+            bookmarksDefaultSort:
+              d.bookmarksDefaultSort === 'alpha' || d.bookmarksDefaultSort === 'recent'
+                ? (d.bookmarksDefaultSort as BookmarkSortMode)
+                : 'manual',
+            bookmarksColumns:
+              d.bookmarksColumns === '1' ||
+              d.bookmarksColumns === '2' ||
+              d.bookmarksColumns === '3' ||
+              d.bookmarksColumns === '4'
+                ? (d.bookmarksColumns as BookmarksColumnsMode)
+                : 'auto',
+            contentWidth:
+              d.contentWidth === 'normal' || d.contentWidth === 'full'
+                ? (d.contentWidth as ContentWidthMode)
+                : 'wide',
+            uiDensity:
+              d.uiDensity === 'compact' ? ('compact' as UiDensity) : 'comfortable',
+            textScale:
+              d.textScale === 'sm' || d.textScale === 'lg' ? (d.textScale as TextScale) : 'md',
+            reducedMotion: Boolean(d.reducedMotion ?? false),
+            sectionOrder: Array.isArray(d.sectionOrder)
+              ? (d.sectionOrder.filter(
+                  (x): x is SectionId => x === 'apps' || x === 'bookmarks' || x === 'aiAgents',
+                ) as SectionId[])
+              : ['apps', 'bookmarks', 'aiAgents'],
+            launcherRows:
+              typeof d.launcherRows === 'number'
+                ? Math.min(4, Math.max(1, Math.round(d.launcherRows)))
+                : 2,
+            themeFont:
+              d.themeFont === 'dm-sans' || d.themeFont === 'system'
+                ? (d.themeFont as ThemeFont)
+                : 'jakarta',
+            surfaceStyle:
+              d.surfaceStyle === 'frosted' || d.surfaceStyle === 'solid'
+                ? (d.surfaceStyle as SurfaceStyle)
+                : 'glass',
+            showGreetingSubline:
+              typeof d.showGreetingSubline === 'boolean' ? d.showGreetingSubline : true,
             createdAt: timestampToMillis(d.createdAt),
-            updatedAt: timestampToMillis(d.updatedAt),
+            updatedAt: remoteUpdatedAt || Date.now(),
           });
         }
         markReady('profile');
@@ -769,6 +1200,64 @@ export function useUserData(uid: string | null, authReady: boolean) {
     [uid],
   );
 
+  const updatePreferences = useCallback(
+    async (patch: UserPreferencesPatch) => {
+      if (!uid) return;
+      const normalizedPatch: UserPreferencesPatch = { ...patch };
+      if (normalizedPatch.appearance) {
+        normalizedPatch.appearance = sanitizeAppearanceForFirestore(normalizedPatch.appearance);
+      }
+
+      const prevProfile = profileRef.current;
+      const mutationTs = Date.now();
+      inFlightWritesRef.current += 1;
+      lastLocalMutationAtRef.current = mutationTs;
+
+      // Single-writer optimistic update: immediately reflects user choice in React state
+      setProfile((curr) => {
+        if (!curr) return curr;
+        const next: UserProfile = {
+          ...curr,
+          ...normalizedPatch,
+          updatedAt: mutationTs,
+        };
+        profileRef.current = next;
+        return next;
+      });
+
+      try {
+        await writeUserPreferences(uid, normalizedPatch);
+        setLastSyncedAt(Date.now());
+      } catch (err) {
+        // Only roll back if no newer mutation has superseded this one
+        if (lastLocalMutationAtRef.current === mutationTs && prevProfile) {
+          profileRef.current = prevProfile;
+          setProfile(prevProfile);
+        }
+        throw err;
+      } finally {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      }
+    },
+    [uid],
+  );
+
+  const updateGoogleAppOrder = useCallback(
+    (order: string[]) => (uid ? writeGoogleAppOrder(uid, order) : Promise.resolve()),
+    [uid],
+  );
+
+  const updateManualCity = useCallback(
+    (city: string, lat: number | null, lon: number | null) =>
+      uid ? writeManualCity(uid, city, lat, lon) : Promise.resolve(),
+    [uid],
+  );
+
+  const markLegacyMigrated = useCallback(
+    () => (uid ? writeLegacyMigrated(uid) : Promise.resolve()),
+    [uid],
+  );
+
   return {
     profile,
     bookmarks,
@@ -779,13 +1268,11 @@ export function useUserData(uid: string | null, authReady: boolean) {
     customApps,
     loading,
     syncError,
-    updatePreferences: (patch: Parameters<typeof writeUserPreferences>[1]) =>
-      uid ? writeUserPreferences(uid, patch) : Promise.resolve(),
-    updateGoogleAppOrder: (order: string[]) =>
-      uid ? writeGoogleAppOrder(uid, order) : Promise.resolve(),
-    updateManualCity: (city: string, lat: number | null, lon: number | null) =>
-      uid ? writeManualCity(uid, city, lat, lon) : Promise.resolve(),
-    markLegacyMigrated: () => (uid ? writeLegacyMigrated(uid) : Promise.resolve()),
+    lastSyncedAt,
+    updatePreferences,
+    updateGoogleAppOrder,
+    updateManualCity,
+    markLegacyMigrated,
     addBookmark,
     updateBookmark,
     softDeleteBookmarks,

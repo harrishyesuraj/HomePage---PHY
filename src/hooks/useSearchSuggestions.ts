@@ -1,0 +1,85 @@
+import { useEffect, useRef, useState } from 'react';
+import { fetchSuggestionsFromApi, type SuggestFetcher } from '../lib/suggestClient';
+
+export const SUGGEST_DEBOUNCE_MS = 200;
+
+/**
+ * Pure controller helper used by both `useSearchSuggestions` and unit tests
+ * to verify 200ms debouncing, AbortController cancellation of stale requests,
+ * and silent empty-array fallback on errors.
+ */
+export function createDebouncedSuggestionController(
+  fetcher: SuggestFetcher,
+  onResults: (items: string[]) => void,
+  debounceMs = SUGGEST_DEBOUNCE_MS,
+) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let activeController: AbortController | null = null;
+  let requestSeq = 0;
+
+  const cancel = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+    }
+    requestSeq++;
+  };
+
+  const schedule = (rawQuery: string, enabled: boolean) => {
+    cancel();
+    const clean = rawQuery.trim();
+    if (!enabled || clean.length < 2 || clean.length > 100) {
+      onResults([]);
+      return;
+    }
+
+    const mySeq = ++requestSeq;
+    timer = setTimeout(async () => {
+      timer = null;
+      const controller = new AbortController();
+      activeController = controller;
+      try {
+        const items = await fetcher(clean, controller.signal);
+        if (controller.signal.aborted || mySeq !== requestSeq) return;
+        onResults(Array.isArray(items) ? items.slice(0, 8) : []);
+      } catch {
+        if (controller.signal.aborted || mySeq !== requestSeq) return;
+        onResults([]);
+      } finally {
+        if (activeController === controller) {
+          activeController = null;
+        }
+      }
+    }, debounceMs);
+  };
+
+  return { schedule, cancel };
+}
+
+export function useSearchSuggestions(
+  query: string,
+  enabled: boolean,
+  fetcher: SuggestFetcher = fetchSuggestionsFromApi,
+): string[] {
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const controllerRef = useRef<ReturnType<typeof createDebouncedSuggestionController> | null>(null);
+
+  useEffect(() => {
+    const ctrl = createDebouncedSuggestionController(fetcher, setSuggestions, SUGGEST_DEBOUNCE_MS);
+    controllerRef.current = ctrl;
+    return () => {
+      ctrl.cancel();
+      controllerRef.current = null;
+    };
+  }, [fetcher]);
+
+  useEffect(() => {
+    controllerRef.current?.schedule(query, enabled);
+  }, [query, enabled]);
+
+  return suggestions;
+}

@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyFirebaseBearerToken } from './api/_lib/firebaseAuth.js';
 import { resolveFaviconForUrl } from './api/_lib/faviconResolver.js';
+import { fetchGoogleSuggestions } from './api/_lib/suggestResolver.js';
+import { fetchImportedWallpaper } from './api/_lib/wallpaperImport.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -43,6 +45,28 @@ app.get('/api/favicon', requireFirebaseAuth, async (req: AuthenticatedRequest, r
   const result = await resolveFaviconForUrl(rawUrl);
   res.setHeader('Cache-Control', result.cacheControl);
   res.status(result.status).json(result.body);
+});
+
+// Authenticated live Google search suggestions proxy (returns JSON string[])
+app.get('/api/suggest', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const rawQuery = typeof req.query.q === 'string' ? req.query.q : '';
+  const result = await fetchGoogleSuggestions(rawQuery, req.uid || 'anonymous');
+  res.setHeader('Cache-Control', result.cacheControl);
+  res.status(result.status).json(result.items);
+});
+
+// Authenticated wallpaper URL import proxy (HTTPS-only, SSRF-protected, <= 4 MB)
+app.get('/api/wallpaper-import', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+  const result = await fetchImportedWallpaper(rawUrl, req.uid || 'anonymous');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (result.ok === false) {
+    res.status(result.status).json({ error: result.error, ...(result.code ? { code: result.code } : {}) });
+    return;
+  }
+  res.setHeader('Content-Type', result.contentType);
+  res.status(200).send(result.buffer);
 });
 
 // Public health check

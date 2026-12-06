@@ -9,6 +9,7 @@ import {
   FolderOpen,
   FolderPlus,
   Pencil,
+  Pin,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -21,6 +22,9 @@ import {
 } from 'lucide-react';
 import type {
   BookmarkItem,
+  BookmarksColumnsMode,
+  BookmarksFoldersDefault,
+  BookmarksLoadBehavior,
   BookmarkSortMode,
   BookmarkSourceFilter,
   ConflictChoice,
@@ -28,6 +32,14 @@ import type {
   ImportedBookmarkEntry,
 } from '../types';
 import { buildFolderOptions, flattenBookmarkTree } from '../utils/bookmarkTree';
+import {
+  buildInitialCollapsedFolderIds,
+  getBookmarksGridClass,
+  normalizeBookmarkSortMode,
+  readRememberedBookmarksOpen,
+  resolveInitialBookmarksOpen,
+  writeRememberedBookmarksOpen,
+} from '../utils/bookmarksUi';
 import { extractDomain } from '../utils/urlAndBookmarks';
 import { getExternalLinkAttrs } from '../utils/linkAttrs';
 import { patchLocalStore, readLocalStore } from '../lib/storage';
@@ -66,6 +78,13 @@ interface BookmarksPanelProps {
   onAddFolder: (name: string, parentId?: string) => Promise<string>;
   onRenameFolder: (id: string, name: string) => Promise<void>;
   onSoftDeleteFolder: (id: string) => Promise<void>;
+  onPinToHome?: (bm: BookmarkItem) => void;
+  loadBehavior?: BookmarksLoadBehavior;
+  foldersDefault?: BookmarksFoldersDefault;
+  showFavicons?: boolean;
+  showDomains?: boolean;
+  defaultSort?: BookmarkSortMode;
+  columnsMode?: BookmarksColumnsMode;
 }
 
 function formatLastSynced(ts: number | null): string {
@@ -113,15 +132,35 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
   onAddFolder,
   onRenameFolder,
   onSoftDeleteFolder,
+  onPinToHome,
+  loadBehavior = 'closed' as BookmarksLoadBehavior,
+  foldersDefault = 'collapsed' as BookmarksFoldersDefault,
+  showFavicons = true,
+  showDomains = true,
+  defaultSort,
+  columnsMode = 'auto' as BookmarksColumnsMode,
 }) => {
+  const [isOpen, setIsOpen] = useState<boolean>(() =>
+    resolveInitialBookmarksOpen(loadBehavior, readRememberedBookmarksOpen()),
+  );
+  const userToggledOpenRef = useRef(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const focusSearchOnOpenRef = useRef(false);
+
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState<BookmarkSourceFilter>('all');
-  const [sortMode, setSortMode] = useState<BookmarkSortMode>(
-    () => readLocalStore().bookmarkSort || 'custom',
+  const [sortMode, setSortMode] = useState<BookmarkSortMode>(() =>
+    defaultSort ? normalizeBookmarkSortMode(defaultSort) : readLocalStore().bookmarkSort || 'custom',
   );
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(
-    () => new Set<string>(readLocalStore().collapsedFolderIds),
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() =>
+    buildInitialCollapsedFolderIds(
+      folders.map((f) => f.id),
+      foldersDefault,
+      true,
+    ),
   );
+  const knownFolderIdsRef = useRef<Set<string>>(new Set(folders.map((f) => f.id)));
+  const prevFoldersDefaultRef = useRef<BookmarksFoldersDefault>(foldersDefault);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set<string>());
   const [bulkMoveTarget, setBulkMoveTarget] = useState('');
@@ -139,6 +178,64 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
   const listParentRef = useRef<HTMLDivElement>(null);
   const attemptedFaviconsRef = useRef<Set<string>>(new Set());
   const linkAttrs = useMemo(() => getExternalLinkAttrs(openLinksInNewTab), [openLinksInNewTab]);
+
+  // Honor profile loadBehavior when profile hydrates (before user clicks Open/Close)
+  useEffect(() => {
+    if (userToggledOpenRef.current) return;
+    setIsOpen(resolveInitialBookmarksOpen(loadBehavior, readRememberedBookmarksOpen()));
+  }, [loadBehavior]);
+
+  // Sync newly arriving folders with foldersDefault (e.g. collapsed on initial Firestore snapshot)
+  useEffect(() => {
+    if (prevFoldersDefaultRef.current !== foldersDefault) {
+      prevFoldersDefaultRef.current = foldersDefault;
+      knownFolderIdsRef.current = new Set(folders.map((f) => f.id));
+      setCollapsedIds(
+        buildInitialCollapsedFolderIds(
+          folders.map((f) => f.id),
+          foldersDefault,
+          true,
+        ),
+      );
+      return;
+    }
+
+    const unseen: string[] = [];
+    for (const f of folders) {
+      if (!knownFolderIdsRef.current.has(f.id)) {
+        knownFolderIdsRef.current.add(f.id);
+        unseen.push(f.id);
+      }
+    }
+    if (unseen.length > 0 && foldersDefault === 'collapsed') {
+      setCollapsedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of unseen) next.add(id);
+        return next;
+      });
+    }
+  }, [folders, foldersDefault]);
+
+  // Sync defaultSort preference when updated in Settings
+  useEffect(() => {
+    if (defaultSort) {
+      setSortMode(normalizeBookmarkSortMode(defaultSort));
+    }
+  }, [defaultSort]);
+
+  // Focus filter input when user opened Bookmarks via the quick-search button
+  useEffect(() => {
+    if (isOpen && focusSearchOnOpenRef.current) {
+      focusSearchOnOpenRef.current = false;
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  }, [isOpen]);
+
+  const setOpenState = (next: boolean) => {
+    userToggledOpenRef.current = true;
+    setIsOpen(next);
+    writeRememberedBookmarksOpen(next);
+  };
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1280px)');
@@ -253,12 +350,17 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
     return groups;
   }, [folders, filteredBookmarks, sortMode, search, sourceFilter]);
 
-  const useMultiColumn = isWideDesktop && folderGroups.length >= 2 && !search.trim();
+  const useMultiColumn =
+    isOpen &&
+    columnsMode !== '1' &&
+    (columnsMode !== 'auto' || isWideDesktop) &&
+    folderGroups.length >= 2 &&
+    !search.trim();
 
-  // Single-column flattened rows for mobile/tablet/laptop or search mode
+  // Single-column flattened rows for mobile/tablet/laptop or search mode (skipped while closed)
   const rows = useMemo(
     () =>
-      useMultiColumn
+      !isOpen || useMultiColumn
         ? []
         : flattenBookmarkTree({
             bookmarks,
@@ -268,11 +370,11 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
             sortMode,
             sourceFilter,
           }),
-    [useMultiColumn, bookmarks, folders, collapsedIds, search, sortMode, sourceFilter],
+    [isOpen, useMultiColumn, bookmarks, folders, collapsedIds, search, sortMode, sourceFilter],
   );
 
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: isOpen ? rows.length : 0,
     getScrollElement: () => listParentRef.current,
     estimateSize: (index) => {
       const r = rows[index];
@@ -284,9 +386,10 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
     overscan: 12,
   });
 
-  // Resolve missing favicons gradually in the background
+  // Resolve missing favicons gradually in the background only while Bookmarks is open
   const virtualItems = virtualizer.getVirtualItems();
   useEffect(() => {
+    if (!isOpen || !showFavicons) return;
     let active = true;
     const toResolve: BookmarkItem[] = [];
     if (useMultiColumn) {
@@ -330,16 +433,37 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
     return () => {
       active = false;
     };
-  }, [useMultiColumn, folderGroups, collapsedIds, virtualItems, rows, onUpdateBookmark]);
+  }, [isOpen, showFavicons, useMultiColumn, folderGroups, collapsedIds, virtualItems, rows, onUpdateBookmark]);
 
   const toggleFolder = (id: string) => {
     setCollapsedIds((prev) => {
       const next = new Set<string>(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      patchLocalStore({ collapsedFolderIds: Array.from(next) });
       return next;
     });
+  };
+
+  const allCollapsibleKeys = useMemo(() => {
+    const keys = folders.filter((f) => f.deletedAt === null).map((f) => f.id);
+    if (folderGroups.some((g) => g.key === '__unfiled__')) {
+      keys.push('__unfiled__');
+    }
+    return keys;
+  }, [folders, folderGroups]);
+
+  const allFoldersCollapsed = useMemo(
+    () =>
+      allCollapsibleKeys.length > 0 && allCollapsibleKeys.every((k) => collapsedIds.has(k)),
+    [allCollapsibleKeys, collapsedIds],
+  );
+
+  const handleToggleAllFolders = () => {
+    if (allFoldersCollapsed) {
+      setCollapsedIds(new Set<string>());
+    } else {
+      setCollapsedIds(new Set<string>(allCollapsibleKeys));
+    }
   };
 
   const changeSort = (mode: BookmarkSortMode) => {
@@ -424,11 +548,24 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
         </div>
       )}
 
-      {/* Compact single-line header */}
+      {/* Slim clickable header row — always visible, keyboard accessible */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+        <button
+          type="button"
+          onClick={() => setOpenState(!isOpen)}
+          aria-expanded={isOpen}
+          aria-controls="bookmarks-panel-body"
+          className="group/toggle flex-1 min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-left py-0.5 rounded-lg cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300"
+        >
+          <span className="inline-flex items-center justify-center w-5 h-5 rounded-md text-zinc-400 group-hover/toggle:text-white group-hover/toggle:bg-white/[0.08] transition-colors shrink-0">
+            {isOpen ? (
+              <ChevronDown className="w-4 h-4" />
+            ) : (
+              <ChevronRight className="w-4 h-4" />
+            )}
+          </span>
           <h2 className="font-display text-sm font-semibold text-zinc-100">Bookmarks</h2>
-          <span className="text-xs text-zinc-500 tabular-nums">
+          <span className="text-xs text-zinc-400 tabular-nums">
             · {bookmarks.length} link{bookmarks.length === 1 ? '' : 's'}
             {folders.length > 0
               ? ` · ${folders.length} folder${folders.length === 1 ? '' : 's'}`
@@ -436,13 +573,30 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
             {' · '}
             {formatLastSynced(lastChromeSyncAt)}
           </span>
-          <span className="hidden lg:inline text-[11px] text-zinc-500">
-            · Your dashboard is a copy. Changes here do not affect Chrome.
-          </span>
-        </div>
+          {isOpen && (
+            <span className="hidden xl:inline text-[11px] text-zinc-500">
+              · Read-only copy from Chrome
+            </span>
+          )}
+        </button>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {dismissedChromeCount > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {!isOpen && (
+            <button
+              type="button"
+              onClick={() => {
+                focusSearchOnOpenRef.current = true;
+                setOpenState(true);
+              }}
+              aria-label="Filter bookmarks"
+              title="Filter bookmarks"
+              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          {isOpen && dismissedChromeCount > 0 && (
             <button
               type="button"
               onClick={onOpenHiddenChrome}
@@ -459,57 +613,79 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-zinc-100 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            Sync from Chrome
+            <span className="hidden sm:inline">Sync from Chrome</span>
+            <span className="sm:hidden">Sync</span>
           </button>
+
+          {isOpen && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectMode((v) => !v);
+                  setSelectedIds(new Set<string>());
+                }}
+                aria-pressed={selectMode}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  selectMode
+                    ? 'bg-zinc-100 text-zinc-950'
+                    : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
+                }`}
+              >
+                {selectMode ? 'Cancel' : 'Select'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setNewFolderOpen((v) => !v)}
+                aria-label="New folder"
+                title="New folder"
+                className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+              >
+                <FolderPlus className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingBm(null);
+                  setFormOpen(true);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Bookmark settings and import/export"
+                title="Bookmark settings"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            </>
+          )}
 
           <button
             type="button"
-            onClick={() => {
-              setSelectMode((v) => !v);
-              setSelectedIds(new Set<string>());
-            }}
-            aria-pressed={selectMode}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              selectMode
-                ? 'bg-zinc-100 text-zinc-950'
-                : 'text-zinc-300 hover:text-white hover:bg-white/[0.07]'
-            }`}
+            onClick={() => setOpenState(!isOpen)}
+            aria-expanded={isOpen}
+            aria-controls="bookmarks-panel-body"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer whitespace-nowrap"
           >
-            {selectMode ? 'Cancel' : 'Select'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setNewFolderOpen((v) => !v)}
-            aria-label="New folder"
-            className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
-          >
-            <FolderPlus className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setEditingBm(null);
-              setFormOpen(true);
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Add
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="Bookmark settings and import/export"
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
-          >
-            <Settings className="w-4 h-4" />
+            {isOpen ? 'Close' : 'Open'}
           </button>
         </div>
       </div>
 
+      {isOpen && (
+        <div
+          id="bookmarks-panel-body"
+          className="space-y-3 pt-1 animate-fade-in"
+        >
       {/* Removed-in-Chrome bulk notice */}
       {removedInChromeIds.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.04] border border-white/[0.09] px-3 py-1.5 text-xs text-zinc-300">
@@ -558,14 +734,21 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
         </form>
       )}
 
-      {/* Unified single-row toolbar on desktop: search + source filter + sort */}
+      {/* Unified single-row toolbar on desktop: search + expand/collapse all + source filter + sort */}
       <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2">
         <div className="relative flex-1 min-w-0">
           <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
+            ref={searchInputRef}
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onFocus={() => {
+              if (!isOpen) setOpenState(true);
+            }}
+            onChange={(e) => {
+              if (!isOpen) setOpenState(true);
+              setSearch(e.target.value);
+            }}
             placeholder="Filter bookmarks or folders…"
             aria-label="Search bookmarks"
             className="glass-input w-full rounded-xl pl-8 pr-3 py-1.5 text-sm text-zinc-100 placeholder:text-zinc-500"
@@ -573,6 +756,15 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between md:justify-end gap-2 shrink-0">
+          {allCollapsibleKeys.length > 0 && !search.trim() && (
+            <button
+              type="button"
+              onClick={handleToggleAllFolders}
+              className="px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {allFoldersCollapsed ? 'Expand all' : 'Collapse all'}
+            </button>
+          )}
           <div
             role="group"
             aria-label="Filter bookmark source"
@@ -709,8 +901,8 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
           )}
         </div>
       ) : useMultiColumn ? (
-        /* Wide desktop (>=1280px): 3 columns (4 at >=1700px), hairline-separated groups without nested boxes */
-        <div className="grid grid-cols-3 min-[1700px]:grid-cols-4 gap-x-6 gap-y-4">
+        /* Wide desktop: multi-column hairline-separated groups without nested boxes */
+        <div className={getBookmarksGridClass(columnsMode)}>
           {folderGroups.map((group) => (
             <BookmarkFolderColumn
               key={group.key}
@@ -723,6 +915,8 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
               selectMode={selectMode}
               selectedIds={selectedIds}
               openLinksInNewTab={openLinksInNewTab}
+              showFavicons={showFavicons}
+              showDomains={showDomains}
               renamingFolderId={renamingFolderId}
               renameValue={renameValue}
               onRenameValueChange={setRenameValue}
@@ -745,6 +939,7 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
               onDeleteBookmark={(id) => onSoftDeleteBookmarks([id])}
               onResetBookmarkToChrome={onResetBookmarkToChrome}
               onResolveBookmarkConflict={onResolveBookmarkConflict}
+              onPinToHome={onPinToHome}
             />
           ))}
         </div>
@@ -867,14 +1062,16 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                               )}
                             </button>
                           )}
-                          <SiteFavicon
-                            title={row.bookmark.title}
-                            url={row.bookmark.url}
-                            iconUrl={row.bookmark.faviconUrl}
-                            sizeClass="w-4 h-4"
-                            textClass="text-[10px]"
-                            roundedClass="rounded"
-                          />
+                          {showFavicons && (
+                            <SiteFavicon
+                              title={row.bookmark.title}
+                              url={row.bookmark.url}
+                              iconUrl={row.bookmark.faviconUrl}
+                              sizeClass="w-4 h-4"
+                              textClass="text-[10px]"
+                              roundedClass="rounded"
+                            />
+                          )}
                           <a
                             href={row.bookmark.url}
                             {...linkAttrs}
@@ -897,10 +1094,12 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                                 className="w-3 h-3 opacity-55 shrink-0"
                               />
                             )}
-                            <span className="hidden sm:inline text-xs text-zinc-500 truncate">
-                              · {extractDomain(row.bookmark.url)}
-                              {row.folderLabel ? ` · ${row.folderLabel}` : ''}
-                            </span>
+                            {showDomains && (
+                              <span className="hidden sm:inline text-xs text-zinc-500 truncate">
+                                · {extractDomain(row.bookmark.url)}
+                                {row.folderLabel ? ` · ${row.folderLabel}` : ''}
+                              </span>
+                            )}
                           </a>
                         </div>
 
@@ -919,6 +1118,17 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
                                   <RotateCcw className="w-3.5 h-3.5" />
                                 </button>
                               )}
+                            {onPinToHome && (
+                              <button
+                                type="button"
+                                title="Pin to home"
+                                aria-label={`Pin ${row.bookmark.title} to home`}
+                                onClick={() => onPinToHome(row.bookmark)}
+                                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                              >
+                                <Pin className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label={`Edit ${row.bookmark.title}`}
@@ -986,6 +1196,8 @@ export const BookmarksPanel: React.FC<BookmarksPanelProps> = ({
               );
             })}
           </div>
+        </div>
+      )}
         </div>
       )}
 

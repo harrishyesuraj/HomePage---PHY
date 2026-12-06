@@ -38,6 +38,25 @@
         "wallpaperPreset": { "type": "string", "enum": ["midnight", "aurora", "ocean", "ember", "graphite"], "maxLength": 20 },
         "glassOpacity": { "type": "number" },
         "hiddenAiAgentIds": { "type": "array" },
+        "showLiveSuggestions": { "type": "boolean" },
+        "saveRecentSearches": { "type": "boolean" },
+        "voiceSearchLang": { "type": "string", "enum": ["auto", "en-IN", "ta-IN", "hi-IN", "en-US"], "maxLength": 16 },
+        "searchShortcuts": { "type": "array" },
+        "settingsVersion": { "type": "number" },
+        "searchEngineId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "hiddenSearchEngineIds": { "type": "array" },
+        "customSearchEngines": { "type": "array" },
+        "searchOpenIn": { "type": "string", "enum": ["default", "same-tab", "new-tab"], "maxLength": 16 },
+        "searchBarPosition": { "type": "string", "enum": ["top", "below-launcher", "below-bookmarks", "bottom"], "maxLength": 24 },
+        "greetingStyle": { "type": "string", "enum": ["hero", "small"], "maxLength": 10 },
+        "greetingNameOverride": { "type": "string", "maxLength": 40 },
+        "greetingLanguage": { "type": "string", "enum": ["en", "ta"], "maxLength": 6 },
+        "clockFormat": { "type": "string", "enum": ["12h", "24h"], "maxLength": 6 },
+        "showClockSeconds": { "type": "boolean" },
+        "pinnedShortcuts": { "type": "array" },
+        "appearance": { "type": "object" },
+        "customThemes": { "type": "array" },
+        "syncedWallpaperIds": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -213,6 +232,62 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerId", "agentId", "agentName", "prompt", "createdAt", "updatedAt"]
+    },
+    "RecentSearch": {
+      "title": "RecentSearch",
+      "description": "Optional per-user search history (last 20 deduplicated) saved only when saveRecentSearches is enabled.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "normalizedText": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "engine": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "text", "normalizedText", "engine", "createdAt", "updatedAt"]
+    },
+    "SyncedWallpaperMeta": {
+      "title": "SyncedWallpaperMeta",
+      "description": "Lightweight synced wallpaper metadata and 320px thumbnail for real-time cross-device listing without bulk image downloads.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "mime": { "type": "string", "enum": ["image/webp", "image/jpeg", "image/png"], "maxLength": 24 },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "dominantColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "palette": { "type": "array" },
+        "bytes": { "type": "number" },
+        "thumb": { "type": "string", "maxLength": 60000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "mime", "width", "height", "dominantColor", "palette", "bytes", "thumb", "createdAt", "updatedAt"]
+    },
+    "SyncedWallpaper": {
+      "title": "SyncedWallpaper",
+      "description": "Compressed cloud-synced user wallpaper (<= 700 KB binary, max 8 per account) fetched on demand for the active selection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "mime": { "type": "string", "enum": ["image/webp", "image/jpeg", "image/png"], "maxLength": 24 },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "dominantColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "palette": { "type": "array" },
+        "bytes": { "type": "number" },
+        "thumb": { "type": "string", "maxLength": 60000 },
+        "data": { "type": "string", "maxLength": 980000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "mime", "width", "height", "dominantColor", "palette", "bytes", "thumb", "data", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -255,6 +330,18 @@
     "/users/{userId}/recentPrompts/{promptId}": {
       "schema": { "$ref": "#/entities/RecentPrompt" },
       "description": "Optional recent AI prompts saved only when enabled in Settings."
+    },
+    "/users/{userId}/recentSearches/{searchId}": {
+      "schema": { "$ref": "#/entities/RecentSearch" },
+      "description": "Optional recent web searches saved only when saveRecentSearches is enabled in Settings."
+    },
+    "/users/{userId}/wallpaperMeta/{wallpaperId}": {
+      "schema": { "$ref": "#/entities/SyncedWallpaperMeta" },
+      "description": "Lightweight metadata and thumbnail for synced wallpapers (max 8 per account)."
+    },
+    "/users/{userId}/wallpapers/{wallpaperId}": {
+      "schema": { "$ref": "#/entities/SyncedWallpaper" },
+      "description": "Compressed full wallpaper image document (<= 700 KB binary, max 8 per account), fetched on demand."
     }
   }
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ClipboardCopy,
@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Settings,
   Trash2,
   X,
 } from 'lucide-react';
@@ -20,6 +21,11 @@ import { buildAgentLaunchPlan } from '../utils/aiAgentLinks';
 import { getExternalLinkAttrs } from '../utils/linkAttrs';
 import { SiteFavicon } from './SiteFavicon';
 import { AiAgentModal } from './AiAgentModal';
+import {
+  OptionPicker,
+  type OptionPickerFooterAction,
+  type OptionPickerItem,
+} from './OptionPicker';
 
 interface AiAgentsSectionProps {
   agents: AiAgentView[];
@@ -43,6 +49,7 @@ interface AiAgentsSectionProps {
   onRecordPrompt: (agentId: string, agentName: string, prompt: string) => Promise<void>;
   onDeletePrompt: (id: string) => Promise<void>;
   onClearAllPrompts: () => Promise<void>;
+  onOpenSettings?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -75,6 +82,7 @@ export const AiAgentsSection: React.FC<AiAgentsSectionProps> = ({
   onRecordPrompt,
   onDeletePrompt,
   onClearAllPrompts,
+  onOpenSettings,
   onNotify,
 }) => {
   const [prompt, setPrompt] = useState('');
@@ -89,10 +97,49 @@ export const AiAgentsSection: React.FC<AiAgentsSectionProps> = ({
   const [editingAgent, setEditingAgent] = useState<CustomAiAgentItem | null>(null);
   const [showHiddenMenu, setShowHiddenMenu] = useState(false);
 
+  const promptInputRef = useRef<HTMLInputElement | null>(null);
+  const promptInputId = useId();
+
   const selectedAgent = useMemo(
     () => agents.find((a) => a.id === selectedId) ?? agents[0] ?? null,
     [agents, selectedId],
   );
+
+  const pickerItems = useMemo<OptionPickerItem[]>(
+    () =>
+      agents.map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        logoUrl: agent.iconSrc,
+        fallbackUrl: agent.url,
+        invertOnDark: agent.invertOnDark,
+        description: agent.supportsPrefill ? 'Prefills your prompt' : 'Copies prompt',
+      })),
+    [agents],
+  );
+
+  const pickerFooterActions = useMemo<OptionPickerFooterAction[]>(() => {
+    const actions: OptionPickerFooterAction[] = [
+      {
+        id: 'add-custom-agent',
+        label: 'Add custom…',
+        icon: <Plus className="w-3.5 h-3.5" />,
+        onClick: () => {
+          setEditingAgent(null);
+          setModalOpen(true);
+        },
+      },
+    ];
+    if (onOpenSettings) {
+      actions.push({
+        id: 'edit-agent-settings',
+        label: 'Edit in Settings',
+        icon: <Settings className="w-3.5 h-3.5" />,
+        onClick: onOpenSettings,
+      });
+    }
+    return actions;
+  }, [onOpenSettings]);
 
   const linkAttrs = useMemo(() => getExternalLinkAttrs(openLinksInNewTab), [openLinksInNewTab]);
 
@@ -193,60 +240,83 @@ export const AiAgentsSection: React.FC<AiAgentsSectionProps> = ({
         </div>
       </div>
 
-      {/* Single "Ask anything" prompt launcher bar */}
+      {/* Single "Ask anything" prompt launcher bar — matches SearchBarWidget height, radius & glass */}
       {selectedAgent && (
         <form
           onSubmit={handleLaunchPrompt}
-          className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+          className="w-full flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-1.5 sm:h-14 sm:pl-2 sm:pr-2 sm:rounded-full sm:bg-white/[0.04] sm:border sm:border-white/[0.1] sm:shadow-[0_8px_32px_rgba(0,0,0,0.28)] sm:transition-shadow sm:duration-150 motion-reduce:transition-none sm:focus-within:ring-2 sm:focus-within:ring-white/30"
         >
-          <select
-            aria-label="Select AI agent"
-            value={selectedAgent.id}
-            onChange={(e) => handleSelectAgent(e.target.value)}
-            className="glass-input rounded-xl px-3 py-2 text-xs font-medium text-zinc-100 bg-zinc-950 sm:w-48 shrink-0 cursor-pointer"
-          >
-            {agents.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name} {a.supportsPrefill ? '(prefill)' : '(copy)'}
-              </option>
-            ))}
-          </select>
+          <div className="h-12 sm:h-full pl-1.5 pr-1.5 sm:p-0 rounded-full sm:rounded-none bg-white/[0.04] sm:bg-transparent border border-white/[0.1] sm:border-0 shadow-[0_8px_32px_rgba(0,0,0,0.28)] sm:shadow-none flex items-center gap-1 sm:gap-1.5 flex-1 min-w-0 transition-shadow duration-150 motion-reduce:transition-none focus-within:ring-2 focus-within:ring-white/30 sm:focus-within:ring-0">
+            <OptionPicker
+              items={pickerItems}
+              value={selectedAgent.id}
+              onChange={handleSelectAgent}
+              label="AI agent"
+              footerActions={pickerFooterActions}
+              onAfterSelect={() => promptInputRef.current?.focus()}
+            />
 
-          <div className="relative flex-1 min-w-0">
+            <span className="h-5 w-px bg-white/[0.1] shrink-0" aria-hidden="true" />
+
+            <label htmlFor={promptInputId} className="sr-only">
+              Ask anything prompt
+            </label>
             <input
+              ref={promptInputRef}
+              id={promptInputId}
               type="text"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && prompt.length > 0) {
+                  e.preventDefault();
+                  setPrompt('');
+                }
+              }}
               placeholder={
                 selectedAgent.supportsPrefill
-                  ? `Ask anything in ${selectedAgent.name} (prefills prompt)…`
-                  : `Type a prompt for ${selectedAgent.name} (copies to clipboard)…`
+                  ? `Ask anything in ${selectedAgent.name}…`
+                  : `Type a prompt for ${selectedAgent.name}…`
               }
-              aria-label="Ask anything prompt"
-              className="glass-input w-full rounded-xl pl-3.5 pr-24 py-2 text-sm text-zinc-100 placeholder:text-zinc-500"
+              className="flex-1 min-w-0 h-full bg-transparent px-2 sm:px-3 text-sm sm:text-base text-zinc-100 placeholder:text-zinc-400/80 focus:outline-none"
             />
-            <span className="hidden md:inline-flex items-center gap-1 absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-zinc-500 pointer-events-none">
-              {selectedAgent.supportsPrefill ? (
-                'Prefills URL'
-              ) : (
-                <>
-                  <ClipboardCopy className="w-3 h-3" />
-                  Copy &amp; paste
-                </>
-              )}
-            </span>
+
+            {prompt.length === 0 ? (
+              <span className="hidden lg:inline-flex items-center gap-1 pr-2 text-[11px] text-zinc-500 pointer-events-none shrink-0">
+                {selectedAgent.supportsPrefill ? (
+                  'Prefills prompt'
+                ) : (
+                  <>
+                    <ClipboardCopy className="w-3 h-3" aria-hidden="true" />
+                    Copies prompt
+                  </>
+                )}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setPrompt('');
+                  promptInputRef.current?.focus();
+                }}
+                aria-label="Clear prompt text"
+                className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full inline-flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 transition-colors duration-150 motion-reduce:transition-none cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           <button
             type="submit"
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            className="min-w-[44px] min-h-[44px] h-12 sm:h-11 px-4 rounded-full inline-flex items-center justify-center gap-1.5 bg-white/[0.12] hover:bg-white/[0.2] border border-white/[0.085] sm:border-0 text-sm font-medium text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 transition-colors duration-150 motion-reduce:transition-none cursor-pointer shrink-0 whitespace-nowrap"
           >
             {prompt.trim()
               ? selectedAgent.supportsPrefill
                 ? 'Ask'
                 : 'Copy & open'
               : 'New chat'}
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </button>
         </form>
       )}

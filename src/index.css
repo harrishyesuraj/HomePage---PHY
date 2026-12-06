@@ -16,16 +16,34 @@
 
 :root {
   color-scheme: dark;
+  --page-bg: #06080d;
   --accent-rgb: 99 102 241;
   --accent-hex: #6366f1;
+  --glass-rgb: 15 19 28;
   --glass-alpha: 0.72;
+  --glass-blur: 22px;
+  --glass-radius: 16px;
+  --hero-text: #f8fafc;
+  --hero-subtext: rgba(244, 244, 245, 0.84);
+  --scroll-progress: 0;
+  --wallpaper-shift: 0px;
+  --hero-shift: 0px;
+  --hero-opacity: 1;
+  --scroll-scrim: 0;
+  --container-max: 1600px;
+  --ui-font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --ui-font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+html {
+  scroll-snap-type: y proximity;
 }
 
 html,
 body {
-  background-color: #06080d;
+  background-color: var(--page-bg, #06080d);
   color: #f4f4f5;
-  font-family: var(--font-sans);
+  font-family: var(--ui-font-sans, var(--font-sans));
   min-height: 100%;
   margin: 0;
   -webkit-font-smoothing: antialiased;
@@ -33,30 +51,141 @@ body {
   letter-spacing: 0.005em;
 }
 
+html[data-font="jakarta"] {
+  --ui-font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --ui-font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+html[data-font="dm-sans"] {
+  --ui-font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --ui-font-display: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+}
+html[data-font="system"] {
+  --ui-font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --ui-font-display: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+html[data-text-scale="sm"] { font-size: 14.5px; }
+html[data-text-scale="md"] { font-size: 16px; }
+html[data-text-scale="lg"] { font-size: 17.5px; }
+
+html[data-width="normal"] { --container-max: 1200px; }
+html[data-width="wide"] { --container-max: 1600px; }
+html[data-width="full"] { --container-max: 100%; }
+
 .font-display {
-  font-family: var(--font-display);
+  font-family: var(--ui-font-display, var(--font-display));
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Fluid wide desktop container: 100% width with clamp padding up to 1600px */
+/* Fluid wide desktop container */
 .dashboard-container {
   width: 100%;
-  max-width: 1600px;
+  max-width: var(--container-max, 1600px);
   margin-left: auto;
   margin-right: auto;
   padding-left: clamp(16px, 3vw, 48px);
   padding-right: clamp(16px, 3vw, 48px);
 }
 
-/* Single-elevation dark glass surfaces (no nested cards-within-cards) */
+/* GPU-only parallax layers driven purely by CSS custom properties (no setState on scroll) */
+.wallpaper-parallax-layer {
+  transform: translate3d(0, var(--wallpaper-shift, 0px), 0);
+}
+
+.hero-parallax-content {
+  transform: translate3d(0, var(--hero-shift, 0px), 0);
+  opacity: var(--hero-opacity, 1);
+}
+
+/* Enable will-change ONLY while actively scrolling, cleared after 180ms idle */
+html[data-scrolling="true"] .wallpaper-parallax-layer,
+html[data-scrolling="true"] .hero-parallax-content {
+  will-change: transform, opacity;
+}
+
+.hero-snap-section {
+  scroll-snap-align: start;
+}
+
+/* Top bar transitions from transparent over wallpaper to frosted bar on scroll via CSS only */
+.topbar-shell {
+  background: transparent;
+  border-bottom: 1px solid transparent;
+  transition: background-color 200ms ease, backdrop-filter 200ms ease, border-color 200ms ease;
+}
+
+html[data-scrolled="true"] .topbar-shell {
+  background: rgb(var(--glass-rgb, 15 19 28) / 0.82);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Fade out hero scroll cue & author credit once scrolled (zero React re-renders) */
+.hide-when-scrolled {
+  opacity: 0.8;
+  transition: opacity 220ms ease;
+}
+.hide-when-scrolled:hover {
+  opacity: 1;
+}
+html[data-scrolled="true"] .hide-when-scrolled {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Reveal back-to-top button once scrolled past hero (zero React re-renders) */
+.show-past-hero {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0) scale(0.92);
+  pointer-events: none;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+html[data-past-hero="true"] .show-past-hero {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
+}
+
+/* Single-elevation dark glass surfaces driven by user appearance theme */
 .glass-surface {
-  background: rgba(15, 19, 28, var(--glass-alpha));
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
-  border: 1px solid rgba(255, 255, 255, 0.085);
+  background: rgb(var(--glass-rgb, 15 19 28) / var(--glass-alpha, 0.72));
+  backdrop-filter: blur(var(--glass-blur, 22px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 22px));
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: var(--glass-radius, 16px);
+}
+
+html[data-surface="frosted"] .glass-surface {
+  background: rgb(var(--glass-rgb, 15 19 28) / max(0.56, var(--glass-alpha, 0.72) - 0.14));
+  backdrop-filter: blur(calc(var(--glass-blur, 22px) + 10px)) saturate(1.25);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 22px) + 10px)) saturate(1.25);
+}
+
+html[data-surface="solid"] .glass-surface {
+  background: rgb(var(--glass-rgb, 15 19 28) / 0.96);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.hero-text-shadow {
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+.hero-text-shadow-light {
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.55);
+}
+
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 
 .glass-popover {

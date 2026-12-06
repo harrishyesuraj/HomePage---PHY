@@ -65,3 +65,65 @@ export class ErrorBoundary extends React.Component<Props, State> {
     );
   }
 }
+
+interface SectionBoundaryProps {
+  sectionName: string;
+  children: React.ReactNode;
+}
+
+interface SectionBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+/**
+ * Isolates a single dashboard section so an unexpected runtime error cannot blank the whole page.
+ */
+export class SectionErrorBoundary extends React.Component<
+  SectionBoundaryProps,
+  SectionBoundaryState
+> {
+  declare props: Readonly<SectionBoundaryProps>;
+  declare setState: React.Component<SectionBoundaryProps, SectionBoundaryState>['setState'];
+  state: SectionBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): SectionBoundaryState {
+    return {
+      hasError: true,
+      message: error?.message || 'Unexpected display error.',
+    };
+  }
+
+  componentDidCatch(error: Error): void {
+    console.error(`Section error in ${this.props.sectionName}:`, error);
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children;
+    return (
+      <section
+        role="alert"
+        aria-label={`${this.props.sectionName} error`}
+        className="glass-surface rounded-2xl px-5 py-4 flex items-center justify-between gap-4 border border-rose-500/25"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-zinc-100">
+              {this.props.sectionName} couldn&apos;t load
+            </p>
+            <p className="text-xs text-zinc-400 truncate">{this.state.message}</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => this.setState({ hasError: false, message: '' })}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-zinc-100 shrink-0 cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          Retry
+        </button>
+      </section>
+    );
+  }
+}

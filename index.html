@@ -15,6 +15,44 @@
     <meta name="description" content="A customizable, responsive minimalist home dashboard for your browser featuring Google apps launcher, synced bookmarks, and local weather." />
     <meta property="og:title" content="Browser Dashboard" />
     <meta property="og:description" content="A customizable, responsive minimalist home dashboard for your browser featuring Google apps launcher, synced bookmarks, and local weather." />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('bd_appearance_paint_v1');
+          if (!raw) return;
+          var c = JSON.parse(raw);
+          if (!c || typeof c !== 'object') return;
+          var r = document.documentElement;
+          var hex = /^#[0-9a-fA-F]{6}$/;
+          if (typeof c.backgroundColor === 'string' && hex.test(c.backgroundColor)) {
+            r.style.setProperty('--page-bg', c.backgroundColor);
+            r.style.backgroundColor = c.backgroundColor;
+            var m = document.querySelector('meta[name="theme-color"]');
+            if (m) m.setAttribute('content', c.backgroundColor);
+          }
+          if (typeof c.accentHex === 'string' && hex.test(c.accentHex)) {
+            r.style.setProperty('--accent-hex', c.accentHex);
+          }
+          if (typeof c.surfaceTint === 'string' && hex.test(c.surfaceTint)) {
+            var h = c.surfaceTint.slice(1);
+            var rgb = parseInt(h.slice(0, 2), 16) + ' ' + parseInt(h.slice(2, 4), 16) + ' ' + parseInt(h.slice(4, 6), 16);
+            r.style.setProperty('--glass-rgb', rgb);
+          }
+          if (typeof c.glassOpacity === 'number' && c.glassOpacity >= 40 && c.glassOpacity <= 95) {
+            r.style.setProperty('--glass-alpha', (c.glassOpacity / 100).toFixed(2));
+          }
+          if (typeof c.glassBlur === 'number' && c.glassBlur >= 8 && c.glassBlur <= 36) {
+            r.style.setProperty('--glass-blur', Math.round(c.glassBlur) + 'px');
+          }
+          if (typeof c.glassRadius === 'number' && c.glassRadius >= 10 && c.glassRadius <= 28) {
+            r.style.setProperty('--glass-radius', Math.round(c.glassRadius) + 'px');
+          }
+          if (typeof c.heroTextColor === 'string' && hex.test(c.heroTextColor)) {
+            r.style.setProperty('--hero-text', c.heroTextColor);
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="bg-[#06080d] text-zinc-100 antialiased selection:bg-indigo-500/30 selection:text-white min-h-screen">
     <div id="root"></div>

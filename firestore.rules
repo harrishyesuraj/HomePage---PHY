@@ -51,7 +51,12 @@ service cloud.firestore {
     function isValidOptionalUrl(url) {
       return url is string
         && url.size() <= 2048
-        && (url == '' || url.matches('^https?://.+') || url.matches('^/api/favicon\\?.+'));
+        && (
+          url == ''
+          || url.matches('^https?://.+')
+          || url.matches('^/api/favicon\\?.+')
+          || url.matches('^/icons/.+')
+        );
     }
 
     function isValidGoogleAppOrder(list) {
@@ -104,6 +109,17 @@ service cloud.firestore {
           'manualCity', 'manualLat', 'manualLon', 'legacyMigrated',
           'lastChromeSyncAt', 'openLinksInNewTab', 'saveRecentPrompts',
           'showWallpaperTuning', 'wallpaperPreset', 'glassOpacity', 'hiddenAiAgentIds',
+          'showLiveSuggestions', 'saveRecentSearches', 'voiceSearchLang', 'searchShortcuts',
+          'settingsVersion', 'searchEngineId', 'hiddenSearchEngineIds',
+          'customSearchEngines', 'searchOpenIn', 'searchBarPosition',
+          'greetingStyle', 'greetingNameOverride', 'greetingLanguage',
+          'clockFormat', 'showClockSeconds', 'pinnedShortcuts',
+          'appearance', 'customThemes', 'syncedWallpaperIds',
+          'bookmarksLoadBehavior', 'bookmarksFoldersDefault', 'bookmarksShowFavicons',
+          'bookmarksShowDomains', 'bookmarksDefaultSort', 'bookmarksColumns',
+          'contentWidth', 'uiDensity', 'textScale', 'reducedMotion',
+          'sectionOrder', 'launcherRows', 'themeFont', 'surfaceStyle',
+          'showGreetingSubline',
           'createdAt', 'updatedAt'
         ])
         && data.uid == userId
@@ -132,6 +148,237 @@ service cloud.firestore {
         && (!('wallpaperPreset' in data) || (data.wallpaperPreset is string && data.wallpaperPreset.size() <= 20 && data.wallpaperPreset in ['midnight', 'aurora', 'ocean', 'ember', 'graphite']))
         && (!('glassOpacity' in data) || (data.glassOpacity is number && data.glassOpacity >= 40 && data.glassOpacity <= 95))
         && (!('hiddenAiAgentIds' in data) || (data.hiddenAiAgentIds is list && data.hiddenAiAgentIds.size() <= 30 && (data.hiddenAiAgentIds.size() == 0 || (data.hiddenAiAgentIds[0] is string && data.hiddenAiAgentIds[0].size() <= 60))))
+        && (!('showLiveSuggestions' in data) || data.showLiveSuggestions is bool)
+        && (!('saveRecentSearches' in data) || data.saveRecentSearches is bool)
+        && (!('voiceSearchLang' in data) || (data.voiceSearchLang is string && data.voiceSearchLang.size() <= 16 && data.voiceSearchLang in ['auto', 'en-IN', 'ta-IN', 'hi-IN', 'en-US']))
+        && (!('searchShortcuts' in data) || (
+          data.searchShortcuts is list
+          && data.searchShortcuts.size() <= 40
+          && (data.searchShortcuts.size() == 0 || (
+            data.searchShortcuts[0] is map
+            && data.searchShortcuts[0].keys().hasAll(['id', 'prefix', 'name', 'urlTemplate'])
+            && data.searchShortcuts[0].keys().hasOnly(['id', 'prefix', 'name', 'urlTemplate', 'agentId'])
+            && data.searchShortcuts[0].id is string && data.searchShortcuts[0].id.size() >= 1 && data.searchShortcuts[0].id.size() <= 64
+            && data.searchShortcuts[0].prefix is string && data.searchShortcuts[0].prefix.size() >= 1 && data.searchShortcuts[0].prefix.size() <= 16
+            && data.searchShortcuts[0].name is string && data.searchShortcuts[0].name.size() >= 1 && data.searchShortcuts[0].name.size() <= 40
+            && data.searchShortcuts[0].urlTemplate is string && data.searchShortcuts[0].urlTemplate.size() <= 2048
+          ))
+        ))
+        && (!('settingsVersion' in data) || (data.settingsVersion is number && data.settingsVersion >= 1 && data.settingsVersion <= 100))
+        && (!('searchEngineId' in data) || (data.searchEngineId is string && data.searchEngineId.size() >= 1 && data.searchEngineId.size() <= 64))
+        && (!('hiddenSearchEngineIds' in data) || (
+          data.hiddenSearchEngineIds is list
+          && data.hiddenSearchEngineIds.size() <= 20
+          && (data.hiddenSearchEngineIds.size() == 0 || (data.hiddenSearchEngineIds[0] is string && data.hiddenSearchEngineIds[0].size() <= 64))
+        ))
+        && (!('customSearchEngines' in data) || (
+          data.customSearchEngines is list
+          && data.customSearchEngines.size() <= 30
+          && (data.customSearchEngines.size() == 0 || (
+            data.customSearchEngines[0] is map
+            && data.customSearchEngines[0].keys().hasAll(['id', 'name', 'urlTemplate', 'iconUrl'])
+            && data.customSearchEngines[0].keys().hasOnly(['id', 'name', 'urlTemplate', 'iconUrl'])
+            && data.customSearchEngines[0].id is string && data.customSearchEngines[0].id.size() >= 1 && data.customSearchEngines[0].id.size() <= 64
+            && data.customSearchEngines[0].name is string && data.customSearchEngines[0].name.size() >= 1 && data.customSearchEngines[0].name.size() <= 40
+            && data.customSearchEngines[0].urlTemplate is string && data.customSearchEngines[0].urlTemplate.size() >= 12 && data.customSearchEngines[0].urlTemplate.size() <= 2048 && data.customSearchEngines[0].urlTemplate.matches('^https://.+')
+            && isValidOptionalUrl(data.customSearchEngines[0].iconUrl)
+          ))
+        ))
+        && (!('searchOpenIn' in data) || (data.searchOpenIn is string && data.searchOpenIn.size() <= 16 && data.searchOpenIn in ['default', 'same-tab', 'new-tab']))
+        && (!('searchBarPosition' in data) || (data.searchBarPosition is string && data.searchBarPosition.size() <= 24 && data.searchBarPosition in ['top', 'below-launcher', 'below-bookmarks', 'bottom']))
+        && (!('greetingStyle' in data) || (data.greetingStyle is string && data.greetingStyle in ['hero', 'small']))
+        && (!('greetingNameOverride' in data) || (data.greetingNameOverride is string && data.greetingNameOverride.size() <= 40))
+        && (!('greetingLanguage' in data) || (data.greetingLanguage is string && data.greetingLanguage in ['en', 'ta']))
+        && (!('clockFormat' in data) || (data.clockFormat is string && data.clockFormat in ['12h', '24h']))
+        && (!('showClockSeconds' in data) || data.showClockSeconds is bool)
+        && (!('pinnedShortcuts' in data) || isValidPinnedShortcuts(data.pinnedShortcuts))
+        && (!('appearance' in data) || isValidAppearance(data.appearance))
+        && (!('customThemes' in data) || isValidCustomThemes(data.customThemes))
+        && (!('syncedWallpaperIds' in data) || (
+          data.syncedWallpaperIds is list
+          && data.syncedWallpaperIds.size() <= 8
+          && (data.syncedWallpaperIds.size() == 0 || isValidId(data.syncedWallpaperIds[0]))
+        ))
+        && (!('bookmarksLoadBehavior' in data) || (data.bookmarksLoadBehavior is string && data.bookmarksLoadBehavior in ['closed', 'remember', 'open']))
+        && (!('bookmarksFoldersDefault' in data) || (data.bookmarksFoldersDefault is string && data.bookmarksFoldersDefault in ['collapsed', 'expanded']))
+        && (!('bookmarksShowFavicons' in data) || data.bookmarksShowFavicons is bool)
+        && (!('bookmarksShowDomains' in data) || data.bookmarksShowDomains is bool)
+        && (!('bookmarksDefaultSort' in data) || (data.bookmarksDefaultSort is string && data.bookmarksDefaultSort in ['manual', 'alpha', 'recent']))
+        && (!('bookmarksColumns' in data) || (data.bookmarksColumns is string && data.bookmarksColumns in ['auto', '1', '2', '3', '4']))
+        && (!('contentWidth' in data) || (data.contentWidth is string && data.contentWidth in ['normal', 'wide', 'full']))
+        && (!('uiDensity' in data) || (data.uiDensity is string && data.uiDensity in ['comfortable', 'compact']))
+        && (!('textScale' in data) || (data.textScale is string && data.textScale in ['sm', 'md', 'lg']))
+        && (!('reducedMotion' in data) || data.reducedMotion is bool)
+        && (!('sectionOrder' in data) || (data.sectionOrder is list && data.sectionOrder.size() <= 5))
+        && (!('launcherRows' in data) || (data.launcherRows is number && data.launcherRows >= 1 && data.launcherRows <= 4))
+        && (!('themeFont' in data) || (data.themeFont is string && data.themeFont in ['jakarta', 'dm-sans', 'system']))
+        && (!('surfaceStyle' in data) || (data.surfaceStyle is string && data.surfaceStyle in ['glass', 'frosted', 'solid']))
+        && (!('showGreetingSubline' in data) || data.showGreetingSubline is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHex(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidPinnedShortcuts(list) {
+      return list is list
+        && list.size() <= 40
+        && (list.size() == 0 || (
+          list[0] is map
+          && list[0].keys().hasAll(['id', 'title', 'url', 'iconUrl', 'order'])
+          && list[0].keys().hasOnly(['id', 'title', 'url', 'iconUrl', 'order'])
+          && isValidId(list[0].id)
+          && list[0].title is string && list[0].title.size() >= 1 && list[0].title.size() <= 40
+          && list[0].url is string && list[0].url.size() >= 10 && list[0].url.size() <= 2048 && list[0].url.matches('^https://.+')
+          && isValidOptionalUrl(list[0].iconUrl)
+          && list[0].order is number && list[0].order >= 0 && list[0].order <= 1000
+        ));
+    }
+
+    function isValidWallpaperAdjustments(adj) {
+      return adj is map
+        && adj.keys().hasAll(['blur', 'dim', 'brightness', 'position'])
+        && adj.keys().hasOnly(['blur', 'dim', 'brightness', 'position'])
+        && adj.blur is number && adj.blur >= 0 && adj.blur <= 24
+        && adj.dim is number && adj.dim >= 0 && adj.dim <= 85
+        && adj.brightness is number && adj.brightness >= 60 && adj.brightness <= 130
+        && adj.position is string && adj.position in ['cover', 'center', 'top'];
+    }
+
+    function isValidGlassSettings(glass) {
+      return glass is map
+        && glass.keys().hasAll(['opacity', 'blur', 'radius'])
+        && glass.keys().hasOnly(['opacity', 'blur', 'radius'])
+        && glass.opacity is number && glass.opacity >= 40 && glass.opacity <= 95
+        && glass.blur is number && glass.blur >= 8 && glass.blur <= 36
+        && glass.radius is number && glass.radius >= 10 && glass.radius <= 28;
+    }
+
+    function isValidThemePalette(pal) {
+      return pal is map
+        && pal.keys().hasAll(['mode', 'matchWallpaper', 'backgroundColor', 'accentHex', 'surfaceTint', 'textMode'])
+        && pal.keys().hasOnly(['mode', 'matchWallpaper', 'backgroundColor', 'accentHex', 'surfaceTint', 'textMode', 'swatches'])
+        && pal.mode is string && pal.mode in ['auto', 'palette', 'manual']
+        && pal.matchWallpaper is bool
+        && isValidHex(pal.backgroundColor)
+        && isValidHex(pal.accentHex)
+        && isValidHex(pal.surfaceTint)
+        && pal.textMode is string && pal.textMode in ['auto', 'light', 'dark']
+        && (!('swatches' in pal) || (pal.swatches is list && pal.swatches.size() <= 5));
+    }
+
+    function isValidWallpaperChoice(wp) {
+      return wp is map
+        && wp.type is string
+        && wp.type in ['none', 'preset', 'library', 'synced', 'device', 'solid', 'gradient']
+        && wp.keys().size() <= 5
+        && (wp.type != 'solid' || isValidHex(wp.color))
+        && (wp.type != 'gradient' || (isValidHex(wp.colorA) && isValidHex(wp.colorB) && wp.angle is number && wp.angle >= 0 && wp.angle <= 360))
+        && (!(wp.type in ['preset', 'library', 'synced', 'device']) || (wp.id is string && wp.id.size() >= 1 && wp.id.size() <= 128));
+    }
+
+    function isValidAppearance(app) {
+      return app is map
+        && app.keys().hasAll([
+          'selectedThemeId', 'wallpaper', 'adjustments', 'glass', 'palette',
+          'favoriteWallpaperKeys', 'rotationMode', 'rotationPool',
+          'perWallpaperAdjustments', 'perWallpaperPalettes',
+          'showShortcuts', 'shortcutsExpanded', 'sectionVisibility'
+        ])
+        && app.keys().hasOnly([
+          'selectedThemeId', 'wallpaper', 'adjustments', 'glass', 'palette',
+          'favoriteWallpaperKeys', 'rotationMode', 'rotationPool',
+          'perWallpaperAdjustments', 'perWallpaperPalettes',
+          'showShortcuts', 'shortcutsExpanded', 'sectionVisibility'
+        ])
+        && app.selectedThemeId is string && app.selectedThemeId.size() >= 1 && app.selectedThemeId.size() <= 64
+        && isValidWallpaperChoice(app.wallpaper)
+        && isValidWallpaperAdjustments(app.adjustments)
+        && isValidGlassSettings(app.glass)
+        && isValidThemePalette(app.palette)
+        && app.favoriteWallpaperKeys is list && app.favoriteWallpaperKeys.size() <= 60
+        && app.rotationMode is string && app.rotationMode in ['off', 'daily', 'new-tab']
+        && app.rotationPool is string && app.rotationPool in ['presets', 'library', 'favorites']
+        && app.perWallpaperAdjustments is map && app.perWallpaperAdjustments.keys().size() <= 50
+        && app.perWallpaperPalettes is map && app.perWallpaperPalettes.keys().size() <= 50
+        && app.showShortcuts is bool
+        && app.shortcutsExpanded is bool
+        && app.sectionVisibility is map
+        && app.sectionVisibility.keys().hasAll(['apps', 'bookmarks', 'aiAgents'])
+        && app.sectionVisibility.keys().hasOnly(['apps', 'bookmarks', 'aiAgents'])
+        && app.sectionVisibility.apps is bool
+        && app.sectionVisibility.bookmarks is bool
+        && app.sectionVisibility.aiAgents is bool;
+    }
+
+    function isValidCustomThemes(list) {
+      return list is list
+        && list.size() <= 10
+        && (list.size() == 0 || (
+          list[0] is map
+          && list[0].keys().hasAll(['id', 'name', 'baseThemeId', 'wallpaper', 'palette', 'glass', 'adjustments', 'createdAt', 'updatedAt'])
+          && list[0].keys().hasOnly(['id', 'name', 'baseThemeId', 'wallpaper', 'palette', 'glass', 'adjustments', 'createdAt', 'updatedAt'])
+          && isValidId(list[0].id)
+          && list[0].name is string && list[0].name.size() >= 1 && list[0].name.size() <= 40
+          && list[0].baseThemeId is string && list[0].baseThemeId.size() >= 1 && list[0].baseThemeId.size() <= 64
+          && isValidWallpaperChoice(list[0].wallpaper)
+          && isValidThemePalette(list[0].palette)
+          && isValidGlassSettings(list[0].glass)
+          && isValidWallpaperAdjustments(list[0].adjustments)
+          && list[0].createdAt is number
+          && list[0].updatedAt is number
+        ));
+    }
+
+    function isValidSyncedWallpaperMeta(data, userId, wallpaperId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'mime', 'width', 'height',
+          'dominantColor', 'palette', 'bytes', 'thumb', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'mime', 'width', 'height',
+          'dominantColor', 'palette', 'bytes', 'thumb', 'createdAt', 'updatedAt'
+        ])
+        && data.id == wallpaperId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.mime is string && data.mime in ['image/webp', 'image/jpeg', 'image/png']
+        && data.width is number && data.width >= 1 && data.width <= 2560
+        && data.height is number && data.height >= 1 && data.height <= 2560
+        && isValidHex(data.dominantColor)
+        && data.palette is list && data.palette.size() <= 5
+        && data.bytes is number && data.bytes >= 1 && data.bytes <= 716800
+        && data.thumb is string && data.thumb.size() >= 1 && data.thumb.size() <= 60000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncedWallpaper(data, userId, wallpaperId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'mime', 'width', 'height',
+          'dominantColor', 'palette', 'bytes', 'thumb', 'data', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'mime', 'width', 'height',
+          'dominantColor', 'palette', 'bytes', 'thumb', 'data', 'createdAt', 'updatedAt'
+        ])
+        && data.id == wallpaperId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.mime is string && data.mime in ['image/webp', 'image/jpeg', 'image/png']
+        && data.width is number && data.width >= 1 && data.width <= 2560
+        && data.height is number && data.height >= 1 && data.height <= 2560
+        && isValidHex(data.dominantColor)
+        && data.palette is list && data.palette.size() <= 5
+        && data.bytes is number && data.bytes >= 1 && data.bytes <= 716800
+        && data.thumb is string && data.thumb.size() >= 1 && data.thumb.size() <= 60000
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 980000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -351,6 +598,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRecentSearch(data, userId, searchId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'text', 'normalizedText', 'engine', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'text', 'normalizedText', 'engine', 'createdAt', 'updatedAt'
+        ])
+        && data.id == searchId
+        && isValidId(data.id)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 200
+        && data.normalizedText is string && data.normalizedText.size() >= 1 && data.normalizedText.size() <= 200
+        && data.engine is string && data.engine.size() >= 1 && data.engine.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // =========================================================
     // USER PROFILE & SETTINGS: /users/{userId}
     // =========================================================
@@ -375,12 +640,25 @@ service cloud.firestore {
             'accentColor', 'useCelsius', 'showClock', 'showGreeting',
             'showNotes', 'showSearch', 'searchProvider',
             'openLinksInNewTab', 'saveRecentPrompts', 'showWallpaperTuning',
-            'wallpaperPreset', 'glassOpacity', 'hiddenAiAgentIds', 'updatedAt'
+            'wallpaperPreset', 'glassOpacity', 'hiddenAiAgentIds',
+            'showLiveSuggestions', 'saveRecentSearches', 'voiceSearchLang', 'searchShortcuts',
+            'settingsVersion', 'searchEngineId', 'hiddenSearchEngineIds',
+            'customSearchEngines', 'searchOpenIn', 'searchBarPosition',
+            'greetingStyle', 'greetingNameOverride', 'greetingLanguage',
+            'clockFormat', 'showClockSeconds', 'pinnedShortcuts',
+            'appearance', 'customThemes', 'syncedWallpaperIds',
+            'bookmarksLoadBehavior', 'bookmarksFoldersDefault', 'bookmarksShowFavicons',
+            'bookmarksShowDomains', 'bookmarksDefaultSort', 'bookmarksColumns',
+            'contentWidth', 'uiDensity', 'textScale', 'reducedMotion',
+            'sectionOrder', 'launcherRows', 'themeFont', 'surfaceStyle',
+            'showGreetingSubline',
+            'updatedAt'
           ])
           || incoming().diff(existing()).affectedKeys().hasOnly(['googleAppOrder', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['manualCity', 'manualLat', 'manualLon', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['legacyMigrated', 'updatedAt'])
           || incoming().diff(existing()).affectedKeys().hasOnly(['lastChromeSyncAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['syncedWallpaperIds', 'updatedAt'])
         );
 
       allow delete: if false;
@@ -681,6 +959,94 @@ service cloud.firestore {
 
         allow update: if false;
         allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(promptId);
+      }
+
+      // =========================================================
+      // OPTIONAL RECENT SEARCHES: /users/{userId}/recentSearches/{searchId}
+      // =========================================================
+      match /recentSearches/{searchId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(searchId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(searchId)
+          && isValidRecentSearch(incoming(), userId, searchId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(searchId)
+          && isValidRecentSearch(incoming(), userId, searchId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'engine', 'updatedAt']);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(searchId);
+      }
+
+      // =========================================================
+      // SYNCED WALLPAPER METADATA: /users/{userId}/wallpaperMeta/{wallpaperId}
+      // Lightweight metadata + 320px thumb for real-time listening (max 8)
+      // =========================================================
+      match /wallpaperMeta/{wallpaperId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(wallpaperId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(wallpaperId)
+          && isValidSyncedWallpaperMeta(incoming(), userId, wallpaperId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.syncedWallpaperIds.size() <= 8
+          && wallpaperId in getAfter(/databases/$(database)/documents/users/$(userId)).data.syncedWallpaperIds;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(wallpaperId)
+          && isValidSyncedWallpaperMeta(incoming(), userId, wallpaperId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(wallpaperId);
+      }
+
+      // =========================================================
+      // SYNCED WALLPAPERS: /users/{userId}/wallpapers/{wallpaperId}
+      // Full compressed WebP bytes (<= 700 KB binary, max 8 per account).
+      // get-only (no bulk list) to avoid downloading unused full images.
+      // =========================================================
+      match /wallpapers/{wallpaperId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(wallpaperId);
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(wallpaperId)
+          && isValidSyncedWallpaper(incoming(), userId, wallpaperId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.syncedWallpaperIds.size() <= 8
+          && wallpaperId in getAfter(/databases/$(database)/documents/users/$(userId)).data.syncedWallpaperIds;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(wallpaperId)
+          && isValidSyncedWallpaper(incoming(), userId, wallpaperId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(wallpaperId);
       }
     }
   }

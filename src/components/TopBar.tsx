@@ -10,14 +10,18 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { CachedUserHint } from '../hooks/useAuth';
-import type { WeatherData } from '../types';
+import type { ClockFormat, WeatherData } from '../types';
 import { formatTemp } from '../utils/weather';
+import { formatClockTime, msUntilNextMinute } from '../utils/greeting';
 import { WeatherConditionIcon, WeatherPopover } from './WeatherPopover';
 
 interface TopBarProps {
   user: User | CachedUserHint;
   showClock: boolean;
-  showGreeting: boolean;
+  clockFormat?: ClockFormat;
+  showClockSeconds?: boolean;
+  scrolled?: boolean;
+  isDarkHeroText?: boolean;
   useCelsius: boolean;
   weather: WeatherData | null;
   weatherFromCache: boolean;
@@ -28,23 +32,20 @@ interface TopBarProps {
   onInstallPwa: () => void;
   onToggleUnit: () => void;
   onRefreshWeather: () => void;
-  onOpenSettings: (tab?: 'general' | 'bookmarks' | 'widgets' | 'weather' | 'sync' | 'domain') => void;
+  onOpenSettings: (tab?: 'general' | 'search' | 'bookmarks' | 'widgets' | 'weather' | 'sync' | 'domain') => void;
   onOpenHomeGuide: () => void;
   onExportJson: () => void;
   onExportHtml: () => void;
   onSignOut: () => void;
 }
 
-function getGreeting(hour: number): string {
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
-}
-
 export const TopBar: React.FC<TopBarProps> = ({
   user,
   showClock,
-  showGreeting,
+  clockFormat = '12h',
+  showClockSeconds = false,
+  scrolled = false,
+  isDarkHeroText = false,
   useCelsius,
   weather,
   weatherFromCache,
@@ -68,9 +69,30 @@ export const TopBar: React.FC<TopBarProps> = ({
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(id);
-  }, []);
+    if (showClockSeconds) {
+      setNow(new Date());
+      const id = window.setInterval(() => setNow(new Date()), 1000);
+      return () => window.clearInterval(id);
+    }
+    let timerId = 0;
+    const schedule = () => {
+      const current = new Date();
+      setNow(current);
+      timerId = window.setTimeout(schedule, msUntilNextMinute(current));
+    };
+    schedule();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        window.clearTimeout(timerId);
+        schedule();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [showClockSeconds]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -95,73 +117,83 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, []);
 
-  const firstName = user.displayName?.split(' ')[0] || '';
-  const timeStr = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const timeStr = formatClockTime(now, clockFormat === '24h' ? '24h' : '12h', showClockSeconds);
   const dateStr = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   const initials = (user.displayName || user.email || 'U').slice(0, 1).toUpperCase();
+  const useDarkTone = isDarkHeroText;
 
   return (
-    <header className="dashboard-container h-14 flex items-center justify-between gap-4">
-      {/* Left: optional clock / greeting or subtle title */}
-      <div className="min-w-0 flex items-baseline gap-2.5">
-        {showClock ? (
-          <span className="font-display text-lg font-semibold text-zinc-100 tabular-nums whitespace-nowrap shrink-0">
-            {timeStr}
-          </span>
-        ) : (
-          <span className="font-display text-base font-semibold text-zinc-100 whitespace-nowrap shrink-0">
-            Home
-          </span>
-        )}
-        {showGreeting && (
-          <span className="hidden sm:inline text-sm text-zinc-400 truncate">
-            {showClock ? '· ' : ''}
-            {getGreeting(now.getHours())}
-            {firstName ? `, ${firstName}` : ''}
-          </span>
-        )}
-        {showClock && !showGreeting && (
-          <span className="hidden sm:inline text-xs text-zinc-500 whitespace-nowrap">
-            · {dateStr}
-          </span>
-        )}
-      </div>
+    <header className="topbar-shell sticky top-0 z-40 w-full">
+      <div className="dashboard-container h-14 flex items-center justify-between gap-4">
+        {/* Left: optional slim clock over wallpaper */}
+        <div className="min-w-0 flex items-baseline gap-2.5">
+          {showClock ? (
+            <>
+              <span
+                className={`font-display text-base sm:text-lg font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                  useDarkTone
+                    ? 'text-slate-900 hero-text-shadow-light'
+                    : 'text-zinc-100 hero-text-shadow'
+                }`}
+              >
+                {timeStr}
+              </span>
+              <span
+                className={`hidden sm:inline text-xs whitespace-nowrap ${
+                  useDarkTone ? 'text-slate-700' : 'text-zinc-300/80'
+                }`}
+              >
+                · {dateStr}
+              </span>
+            </>
+          ) : (
+            <span className="sr-only">Home</span>
+          )}
+        </div>
 
-      {/* Right: weather chip + profile avatar menu */}
-      <div className="flex items-center gap-2 shrink-0">
-        <div ref={weatherRef} className="relative">
-          <button
-            type="button"
-            onClick={() => {
-              setWeatherOpen((prev) => !prev);
-              setMenuOpen(false);
-            }}
-            aria-expanded={weatherOpen}
-            aria-label="Open weather forecast"
-            className="min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-sm text-zinc-200 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-100"
-          >
-            {weather ? (
-              <>
-                <WeatherConditionIcon condition={weather.condition} className="w-4 h-4 shrink-0" />
-                <span className="font-medium tabular-nums">
-                  {formatTemp(weather.temp, useCelsius)}°{useCelsius ? 'C' : 'F'}
-                </span>
-                <span className="hidden md:inline text-xs text-zinc-400 max-w-[140px] truncate">
-                  {weather.source === 'fallback-chennai' ? 'Tamil Nadu' : weather.city}
-                </span>
-              </>
-            ) : weatherError ? (
-              <>
-                <AlertCircle className="w-4 h-4 text-rose-400" />
-                <span className="text-xs text-zinc-300">Weather</span>
-              </>
-            ) : (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400" />
-                <span className="text-xs text-zinc-400">Weather</span>
-              </>
-            )}
-          </button>
+        {/* Right: weather chip + profile avatar menu */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div ref={weatherRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setWeatherOpen((prev) => !prev);
+                setMenuOpen(false);
+              }}
+              aria-expanded={weatherOpen}
+              aria-label="Open weather forecast"
+              className={`min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-sm transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-100 backdrop-blur-md ${
+                useDarkTone
+                  ? 'bg-white/60 hover:bg-white/75 border-slate-900/15 text-slate-900'
+                  : 'bg-black/30 hover:bg-black/45 border-white/[0.14] text-zinc-100'
+              }`}
+            >
+              {weather ? (
+                <>
+                  <WeatherConditionIcon condition={weather.condition} className="w-4 h-4 shrink-0" />
+                  <span className="font-medium tabular-nums">
+                    {formatTemp(weather.temp, useCelsius)}°{useCelsius ? 'C' : 'F'}
+                  </span>
+                  <span
+                    className={`hidden md:inline text-xs max-w-[140px] truncate ${
+                      useDarkTone ? 'text-slate-700' : 'text-zinc-300'
+                    }`}
+                  >
+                    {weather.source === 'fallback-chennai' ? 'Tamil Nadu' : weather.city}
+                  </span>
+                </>
+              ) : weatherError ? (
+                <>
+                  <AlertCircle className="w-4 h-4 text-rose-400" />
+                  <span className="text-xs">Weather</span>
+                </>
+              ) : (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin opacity-75" />
+                  <span className="text-xs opacity-75">Weather</span>
+                </>
+              )}
+            </button>
 
           {weatherOpen && (
             <div className="absolute right-0 mt-2 z-50">
@@ -309,6 +341,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
           )}
         </div>
+      </div>
       </div>
     </header>
   );

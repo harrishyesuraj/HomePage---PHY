@@ -8,14 +8,90 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { DEFAULT_GOOGLE_APP_ORDER } from '../data/googleApps';
+import { DEFAULT_SEARCH_ENGINE_ID } from '../data/searchEngines';
+import { cloneDefaultSearchShortcuts } from '../data/searchShortcuts';
 import { ensureHttpUrl, normalizeUrl } from '../utils/urlAndBookmarks';
+import { buildDefaultAppearance } from '../data/themePresets';
+import { SETTINGS_VERSION_V3 } from '../utils/wallpaperUtils';
+import { sanitizeAppearanceForFirestore } from '../utils/settingsSync';
 import type {
   AccentColor,
+  AppearanceSettings,
+  BookmarksColumnsMode,
+  BookmarksFoldersDefault,
+  BookmarksLoadBehavior,
+  BookmarkSortMode,
+  ClockFormat,
+  ContentWidthMode,
+  CustomSearchEngine,
   FolderItem,
+  GreetingLanguage,
+  GreetingStyle,
   ImportedBookmarkEntry,
+  PinnedShortcut,
+  SavedCustomTheme,
+  SearchBarPosition,
+  SearchOpenInMode,
   SearchProvider,
+  SearchShortcut,
+  SectionId,
+  SurfaceStyle,
+  TextScale,
+  ThemeFont,
+  UiDensity,
+  VoiceSearchLang,
   WallpaperPreset,
 } from '../types';
+
+export type UserPreferencesPatch = Partial<{
+  accentColor: AccentColor;
+  useCelsius: boolean;
+  showClock: boolean;
+  showGreeting: boolean;
+  showNotes: boolean;
+  showSearch: boolean;
+  searchProvider: SearchProvider;
+  openLinksInNewTab: boolean;
+  saveRecentPrompts: boolean;
+  showWallpaperTuning: boolean;
+  wallpaperPreset: WallpaperPreset;
+  glassOpacity: number;
+  hiddenAiAgentIds: string[];
+  showLiveSuggestions: boolean;
+  saveRecentSearches: boolean;
+  voiceSearchLang: VoiceSearchLang;
+  searchShortcuts: SearchShortcut[];
+  settingsVersion: number;
+  searchEngineId: string;
+  hiddenSearchEngineIds: string[];
+  customSearchEngines: CustomSearchEngine[];
+  searchOpenIn: SearchOpenInMode;
+  searchBarPosition: SearchBarPosition;
+  greetingStyle: GreetingStyle;
+  greetingNameOverride: string;
+  greetingLanguage: GreetingLanguage;
+  clockFormat: ClockFormat;
+  showClockSeconds: boolean;
+  pinnedShortcuts: PinnedShortcut[];
+  appearance: AppearanceSettings;
+  customThemes: SavedCustomTheme[];
+  syncedWallpaperIds: string[];
+  bookmarksLoadBehavior: BookmarksLoadBehavior;
+  bookmarksFoldersDefault: BookmarksFoldersDefault;
+  bookmarksShowFavicons: boolean;
+  bookmarksShowDomains: boolean;
+  bookmarksDefaultSort: BookmarkSortMode;
+  bookmarksColumns: BookmarksColumnsMode;
+  contentWidth: ContentWidthMode;
+  uiDensity: UiDensity;
+  textScale: TextScale;
+  reducedMotion: boolean;
+  sectionOrder: SectionId[];
+  launcherRows: number;
+  themeFont: ThemeFont;
+  surfaceStyle: SurfaceStyle;
+  showGreetingSubline: boolean;
+}>;
 
 export function timestampToMillis(value: unknown, fallback = Date.now()): number {
   if (value && typeof value === 'object' && 'toMillis' in value) {
@@ -44,7 +120,7 @@ export async function createDefaultUserProfile(uid: string): Promise<void> {
       showClock: true,
       showGreeting: true,
       showNotes: false,
-      showSearch: false,
+      showSearch: true,
       searchProvider: 'google',
       googleAppOrder: DEFAULT_GOOGLE_APP_ORDER,
       manualCity: '',
@@ -58,6 +134,25 @@ export async function createDefaultUserProfile(uid: string): Promise<void> {
       wallpaperPreset: 'midnight',
       glassOpacity: 72,
       hiddenAiAgentIds: [],
+      showLiveSuggestions: true,
+      saveRecentSearches: false,
+      voiceSearchLang: 'auto',
+      searchShortcuts: cloneDefaultSearchShortcuts(),
+      settingsVersion: SETTINGS_VERSION_V3,
+      searchEngineId: DEFAULT_SEARCH_ENGINE_ID,
+      hiddenSearchEngineIds: [],
+      customSearchEngines: [],
+      searchOpenIn: 'default',
+      searchBarPosition: 'top',
+      greetingStyle: 'hero',
+      greetingNameOverride: '',
+      greetingLanguage: 'en',
+      clockFormat: '12h',
+      showClockSeconds: false,
+      pinnedShortcuts: [],
+      appearance: buildDefaultAppearance(),
+      customThemes: [],
+      syncedWallpaperIds: [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -68,26 +163,21 @@ export async function createDefaultUserProfile(uid: string): Promise<void> {
 
 export async function writeUserPreferences(
   uid: string,
-  patch: Partial<{
-    accentColor: AccentColor;
-    useCelsius: boolean;
-    showClock: boolean;
-    showGreeting: boolean;
-    showNotes: boolean;
-    showSearch: boolean;
-    searchProvider: SearchProvider;
-    openLinksInNewTab: boolean;
-    saveRecentPrompts: boolean;
-    showWallpaperTuning: boolean;
-    wallpaperPreset: WallpaperPreset;
-    glassOpacity: number;
-    hiddenAiAgentIds: string[];
-  }>,
+  patch: UserPreferencesPatch,
 ): Promise<void> {
   const path = `users/${uid}`;
+  const cleanPayload: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) continue;
+    cleanPayload[k] =
+      k === 'appearance' && v && typeof v === 'object'
+        ? sanitizeAppearanceForFirestore(v as AppearanceSettings)
+        : v;
+  }
+  if (Object.keys(cleanPayload).length === 0) return;
   try {
     await updateDoc(doc(db, 'users', uid), {
-      ...patch,
+      ...cleanPayload,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {

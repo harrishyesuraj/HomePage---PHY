@@ -83,3 +83,22 @@ self.addEventListener('fetch', (event) => {
     );
   }
 });
+
+// Cache the user's active same-origin wallpaper so it stays available offline
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || data.type !== 'CACHE_WALLPAPER') return;
+  const targets = [data.url, data.thumb].filter(
+    (u) => typeof u === 'string' && u.startsWith('/') && !u.startsWith('/api/'),
+  );
+  if (targets.length === 0) return;
+  event.waitUntil(
+    caches.open(RUNTIME_CACHE).then((cache) =>
+      Promise.allSettled(
+        targets.map((target) =>
+          cache.match(target).then((hit) => (hit ? hit : cache.add(target))),
+        ),
+      ),
+    ),
+  );
+});

@@ -7,6 +7,7 @@ import {
   Folder,
   FolderOpen,
   Pencil,
+  Pin,
   RotateCcw,
   Square,
   Trash2,
@@ -35,6 +36,8 @@ export interface BookmarkFolderColumnProps {
   selectMode: boolean;
   selectedIds: Set<string>;
   openLinksInNewTab: boolean;
+  showFavicons?: boolean;
+  showDomains?: boolean;
   renamingFolderId: string | null;
   renameValue: string;
   onRenameValueChange: (val: string) => void;
@@ -48,6 +51,7 @@ export interface BookmarkFolderColumnProps {
   onDeleteBookmark: (id: string) => Promise<void>;
   onResetBookmarkToChrome: (id: string) => Promise<void>;
   onResolveBookmarkConflict: (id: string, choice: ConflictChoice) => Promise<void>;
+  onPinToHome?: (bm: BookmarkItem) => void;
 }
 
 export const BookmarkFolderColumn: React.FC<BookmarkFolderColumnProps> = ({
@@ -60,6 +64,8 @@ export const BookmarkFolderColumn: React.FC<BookmarkFolderColumnProps> = ({
   selectMode,
   selectedIds,
   openLinksInNewTab,
+  showFavicons = true,
+  showDomains = true,
   renamingFolderId,
   renameValue,
   onRenameValueChange,
@@ -73,6 +79,7 @@ export const BookmarkFolderColumn: React.FC<BookmarkFolderColumnProps> = ({
   onDeleteBookmark,
   onResetBookmarkToChrome,
   onResolveBookmarkConflict,
+  onPinToHome,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const linkAttrs = useMemo(() => getExternalLinkAttrs(openLinksInNewTab), [openLinksInNewTab]);
@@ -237,14 +244,16 @@ export const BookmarkFolderColumn: React.FC<BookmarkFolderColumnProps> = ({
                               )}
                             </button>
                           )}
-                          <SiteFavicon
-                            title={bm.title}
-                            url={bm.url}
-                            iconUrl={bm.faviconUrl}
-                            sizeClass="w-3.5 h-3.5"
-                            textClass="text-[9px]"
-                            roundedClass="rounded"
-                          />
+                          {showFavicons && (
+                            <SiteFavicon
+                              title={bm.title}
+                              url={bm.url}
+                              iconUrl={bm.faviconUrl}
+                              sizeClass="w-3.5 h-3.5"
+                              textClass="text-[9px]"
+                              roundedClass="rounded"
+                            />
+                          )}
                           <a
                             href={bm.url}
                             {...linkAttrs}
@@ -267,9 +276,11 @@ export const BookmarkFolderColumn: React.FC<BookmarkFolderColumnProps> = ({
                                 className="w-2.5 h-2.5 opacity-50 shrink-0"
                               />
                             )}
-                            <span className="hidden 2xl:inline text-[11px] text-zinc-500 truncate ml-0.5">
-                              {extractDomain(bm.url)}
-                            </span>
+                            {showDomains && (
+                              <span className="hidden 2xl:inline text-[11px] text-zinc-500 truncate ml-0.5">
+                                {extractDomain(bm.url)}
+                              </span>
+                            )}
                           </a>
                         </div>
 
@@ -283,6 +294,17 @@ export const BookmarkFolderColumn: React.FC<BookmarkFolderColumnProps> = ({
                                 className="p-1 rounded-md text-zinc-400 hover:text-sky-300 hover:bg-white/10 cursor-pointer"
                               >
                                 <RotateCcw className="w-3 h-3" />
+                              </button>
+                            )}
+                            {onPinToHome && (
+                              <button
+                                type="button"
+                                title="Pin to home"
+                                aria-label={`Pin ${bm.title} to home`}
+                                onClick={() => onPinToHome(bm)}
+                                className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                              >
+                                <Pin className="w-3 h-3" />
                               </button>
                             )}
                             <button

@@ -32,6 +32,7 @@ interface AppLauncherProps {
   onUpdateCustomApp: (id: string, input: { title: string; url: string }) => Promise<void>;
   onDeleteCustomApp: (id: string) => Promise<void>;
   onReorderCustomApps: (orderedIds: string[]) => Promise<void>;
+  onPinToHome?: (item: { title: string; url: string; iconUrl?: string }) => void;
 }
 
 export const AppLauncher: React.FC<AppLauncherProps> = ({
@@ -44,6 +45,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
   onUpdateCustomApp,
   onDeleteCustomApp,
   onReorderCustomApps,
+  onPinToHome,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -248,6 +250,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                           key={app.id}
                           app={app}
                           openLinksInNewTab={openLinksInNewTab}
+                          onPinToHome={onPinToHome}
                         />
                       ))}
                     </div>
@@ -263,6 +266,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                           key={app.id}
                           app={app}
                           openLinksInNewTab={openLinksInNewTab}
+                          onPinToHome={onPinToHome}
                           onEdit={(item) => {
                             setEditingApp(item);
                             setModalOpen(true);

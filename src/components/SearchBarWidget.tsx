@@ -1,92 +1,240 @@
-import React, { useState } from 'react';
-import { Search } from 'lucide-react';
-import type { SearchProvider } from '../types';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Plus, Search, Settings, X } from 'lucide-react';
+import type { SearchEngineView, SearchOpenInMode } from '../types';
+import {
+  buildWebSearchUrl,
+  resolveActiveSearchEngine,
+  resolveSearchOpenInNewTab,
+} from '../utils/webSearch';
+import { SiteFavicon } from './SiteFavicon';
+import {
+  OptionPicker,
+  type OptionPickerFooterAction,
+  type OptionPickerItem,
+} from './OptionPicker';
 
 interface SearchBarWidgetProps {
-  provider: SearchProvider;
+  engines: readonly SearchEngineView[];
+  activeEngineId: string;
   openLinksInNewTab: boolean;
-  onChangeProvider: (provider: SearchProvider) => void;
+  searchOpenIn: SearchOpenInMode;
+  isTopPlacement?: boolean;
+  onSelectEngine: (engineId: string) => void;
+  onOpenSearchSettings?: () => void;
 }
 
-const PROVIDERS: Record<SearchProvider, { label: string; buildUrl: (q: string) => string }> = {
-  google: {
-    label: 'Google',
-    buildUrl: (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`,
-  },
-  duckduckgo: {
-    label: 'DuckDuckGo',
-    buildUrl: (q) => `https://duckduckgo.com/?q=${encodeURIComponent(q)}`,
-  },
-  bing: {
-    label: 'Bing',
-    buildUrl: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}`,
-  },
-  github: {
-    label: 'GitHub',
-    buildUrl: (q) => `https://github.com/search?q=${encodeURIComponent(q)}`,
-  },
+function navigateToUrl(url: string, openInNewTab: boolean): void {
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  if (openInNewTab) {
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+  }
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return target.isContentEditable;
+}
+
+export const EngineLogo: React.FC<{
+  engine: Pick<SearchEngineView, 'name' | 'urlTemplate' | 'iconSrc'>;
+  sizeClass?: string;
+}> = ({ engine, sizeClass = 'w-5 h-5' }) => {
+  if (engine.iconSrc.startsWith('/')) {
+    return (
+      <img
+        src={engine.iconSrc}
+        alt=""
+        aria-hidden="true"
+        className={`${sizeClass} rounded-sm object-contain shrink-0`}
+      />
+    );
+  }
+  const fallbackUrl = engine.urlTemplate.replace(/\{query\}/g, 'test');
+  return (
+    <SiteFavicon
+      title={engine.name}
+      url={fallbackUrl}
+      iconUrl={engine.iconSrc}
+      sizeClass={sizeClass}
+      textClass="text-[11px]"
+      roundedClass="rounded-sm"
+    />
+  );
 };
 
 export const SearchBarWidget: React.FC<SearchBarWidgetProps> = ({
-  provider,
+  engines,
+  activeEngineId,
   openLinksInNewTab,
-  onChangeProvider,
+  searchOpenIn,
+  isTopPlacement = true,
+  onSelectEngine,
+  onOpenSearchSettings,
 }) => {
   const [query, setQuery] = useState('');
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputId = useId();
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const activeEngine = useMemo(
+    () => resolveActiveSearchEngine(activeEngineId, engines),
+    [activeEngineId, engines],
+  );
+
+  const pickerItems = useMemo<OptionPickerItem[]>(
+    () =>
+      engines.map((engine) => ({
+        id: engine.id,
+        name: engine.name,
+        logoUrl: engine.iconSrc,
+        fallbackUrl: engine.urlTemplate.replace(/\{query\}/g, 'test'),
+      })),
+    [engines],
+  );
+
+  const footerActions = useMemo<OptionPickerFooterAction[] | undefined>(() => {
+    if (!onOpenSearchSettings) return undefined;
+    return [
+      {
+        id: 'add-custom-engine',
+        label: 'Add custom…',
+        icon: <Plus className="w-3.5 h-3.5" />,
+        onClick: onOpenSearchSettings,
+      },
+      {
+        id: 'edit-search-settings',
+        label: 'Edit in Settings',
+        icon: <Settings className="w-3.5 h-3.5" />,
+        onClick: onOpenSearchSettings,
+      },
+    ];
+  }, [onOpenSearchSettings]);
+
+  // Global "/" focuses the search bar from anywhere on the page (never auto-focus on load)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableElement(e.target)) return;
+      e.preventDefault();
+      inputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const submitQuery = useCallback(
+    (ctrlOrMeta = false) => {
+      const result = buildWebSearchUrl(query, activeEngine);
+      if (!result) return;
+      const shouldOpenNewTab = resolveSearchOpenInNewTab(
+        searchOpenIn,
+        openLinksInNewTab,
+        ctrlOrMeta,
+      );
+      navigateToUrl(result.url, shouldOpenNewTab);
+    },
+    [query, activeEngine, searchOpenIn, openLinksInNewTab],
+  );
+
+  const handleFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const clean = query.trim();
-    if (!clean) return;
-    const def = PROVIDERS[provider] ?? PROVIDERS.google;
-    const url = def.buildUrl(clean);
-    const a = document.createElement('a');
-    a.href = url;
-    if (openLinksInNewTab) {
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-    }
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    submitQuery(false);
   };
 
-  return (
-    <section aria-label="Web search" className="glass-surface rounded-2xl px-4 py-2.5">
-      <form onSubmit={handleSubmit} className="flex items-center gap-2">
-        <select
-          aria-label="Search engine"
-          value={provider}
-          onChange={(e) => onChangeProvider(e.target.value as SearchProvider)}
-          className="glass-input rounded-xl px-2.5 py-1.5 text-xs font-medium text-zinc-200 bg-zinc-950 shrink-0 cursor-pointer"
-        >
-          {Object.entries(PROVIDERS).map(([id, p]) => (
-            <option key={id} value={id}>
-              {p.label}
-            </option>
-          ))}
-        </select>
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      submitQuery(true);
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setQuery('');
+      inputRef.current?.blur();
+    }
+  };
 
-        <div className="relative flex-1 min-w-0">
-          <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+  const placeholder = `Search ${activeEngine.name} or type a URL`;
+
+  return (
+    <div
+      className={
+        isTopPlacement
+          ? 'w-full pt-3 pb-2 sm:pt-7 sm:pb-4'
+          : 'w-full py-1 sm:py-2'
+      }
+    >
+      <form
+        role="search"
+        method="get"
+        action={activeEngine.formAction}
+        onSubmit={handleFormSubmit}
+        className="w-full max-w-[760px] mx-auto"
+      >
+        <div className="glass-surface rounded-full h-12 sm:h-14 pl-1.5 pr-1.5 sm:pl-2 sm:pr-2 flex items-center gap-1 sm:gap-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.32)] transition-shadow duration-150 motion-reduce:transition-none focus-within:ring-2 focus-within:ring-white/30">
+          <OptionPicker
+            items={pickerItems}
+            value={activeEngine.id}
+            onChange={onSelectEngine}
+            label="Search engine"
+            footerActions={footerActions}
+            onAfterSelect={() => inputRef.current?.focus()}
+          />
+
+          <span className="h-5 w-px bg-white/[0.1] shrink-0" aria-hidden="true" />
+
+          <label htmlFor={inputId} className="sr-only">
+            {placeholder}
+          </label>
           <input
-            type="search"
+            ref={inputRef}
+            id={inputId}
+            type="text"
+            name={activeEngine.queryParam}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Search ${PROVIDERS[provider]?.label ?? 'the web'}…`}
-            aria-label="Web search query"
-            className="glass-input w-full rounded-xl pl-9 pr-3 py-1.5 text-sm text-zinc-100 placeholder:text-zinc-500"
+            onKeyDown={handleInputKeyDown}
+            placeholder={placeholder}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            inputMode="search"
+            enterKeyHint="search"
+            className="flex-1 min-w-0 h-full bg-transparent px-2 sm:px-3 text-sm sm:text-base text-zinc-100 placeholder:text-zinc-400/80 focus:outline-none"
           />
-        </div>
 
-        <button
-          type="submit"
-          className="px-3.5 py-1.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium cursor-pointer shrink-0"
-        >
-          Search
-        </button>
+          {query.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                inputRef.current?.focus();
+              }}
+              aria-label="Clear search text"
+              className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full inline-flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 transition-colors duration-150 motion-reduce:transition-none cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
+
+          <button
+            type="submit"
+            aria-label={`Search ${activeEngine.name}`}
+            className="min-w-[44px] min-h-[44px] h-10 sm:h-11 px-3 sm:px-4 rounded-full inline-flex items-center justify-center gap-1.5 bg-white/[0.12] hover:bg-white/[0.2] text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 transition-colors duration-150 motion-reduce:transition-none cursor-pointer shrink-0"
+          >
+            <Search className="w-4 h-4" aria-hidden="true" />
+            <span className="sr-only">Search</span>
+          </button>
+        </div>
       </form>
-    </section>
+    </div>
   );
 };
