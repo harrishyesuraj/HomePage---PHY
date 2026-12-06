@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'bd-shell-v1';
+const CACHE_VERSION = 'bd-shell-v2';
 const RUNTIME_CACHE = 'bd-assets-v1';
 
 const PRECACHE_URLS = [
@@ -8,6 +8,8 @@ const PRECACHE_URLS = [
   '/icons/pwa-192.png',
   '/icons/pwa-512.png',
   '/icons/apple-touch-icon-180.png',
+  '/developer/profile.webp',
+  '/developer/profile-128.webp',
 ];
 
 self.addEventListener('install', (event) => {

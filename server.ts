@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyFirebaseBearerToken } from './api/_lib/firebaseAuth.js';
 import { resolveFaviconForUrl } from './api/_lib/faviconResolver.js';
-import { fetchGoogleSuggestions } from './api/_lib/suggestResolver.js';
+import { fetchSuggestionsForEngine } from './api/_lib/suggestResolver.js';
 import { fetchImportedWallpaper } from './api/_lib/wallpaperImport.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -47,10 +47,11 @@ app.get('/api/favicon', requireFirebaseAuth, async (req: AuthenticatedRequest, r
   res.status(result.status).json(result.body);
 });
 
-// Authenticated live Google search suggestions proxy (returns JSON string[])
+// Authenticated live search suggestions proxy (returns JSON string[])
 app.get('/api/suggest', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
   const rawQuery = typeof req.query.q === 'string' ? req.query.q : '';
-  const result = await fetchGoogleSuggestions(rawQuery, req.uid || 'anonymous');
+  const rawEngine = typeof req.query.engine === 'string' ? req.query.engine : 'google';
+  const result = await fetchSuggestionsForEngine(rawQuery, rawEngine, req.uid || 'anonymous');
   res.setHeader('Cache-Control', result.cacheControl);
   res.status(result.status).json(result.items);
 });

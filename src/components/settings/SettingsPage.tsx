@@ -415,6 +415,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = (props) => {
                 <AboutPanel
                   canInstallPwa={props.canInstallPwa}
                   isPwaInstalled={props.isPwaInstalled}
+                  openLinksInNewTab={props.profile.openLinksInNewTab}
                   highlightedId={highlightedId}
                   onInstallPwa={props.onInstallPwa}
                   onOpenHomeGuide={props.onOpenHomeGuide}

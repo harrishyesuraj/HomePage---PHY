@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { verifyFirebaseBearerToken } from './_lib/firebaseAuth.js';
-import { fetchGoogleSuggestions } from './_lib/suggestResolver.js';
+import { fetchSuggestionsForEngine } from './_lib/suggestResolver.js';
 
 function sendJson(
   res: ServerResponse,
@@ -28,14 +28,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   let rawQuery = '';
+  let rawEngine = 'google';
   try {
     const parsedReqUrl = new URL(req.url || '', 'http://localhost');
     rawQuery = parsedReqUrl.searchParams.get('q') ?? '';
+    rawEngine = parsedReqUrl.searchParams.get('engine') ?? 'google';
   } catch {
     sendJson(res, 400, []);
     return;
   }
 
-  const result = await fetchGoogleSuggestions(rawQuery, auth.uid);
+  const result = await fetchSuggestionsForEngine(rawQuery, rawEngine, auth.uid);
   sendJson(res, result.status, result.items, result.cacheControl);
 }

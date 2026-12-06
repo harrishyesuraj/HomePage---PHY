@@ -1,11 +1,12 @@
 # Browser Dashboard — Read-Only Companion Extension (Chrome & Edge)
 
-A lightweight **Manifest V3** extension that reads your Chrome or Edge bookmarks and hands them to your already-signed-in **Browser Dashboard** tab over a same-origin `window.postMessage` bridge.
+A lightweight **Manifest V3** extension that reads your Chrome or Edge bookmarks and recent search history and hands them to your already-signed-in **Browser Dashboard** tab over a same-origin `window.postMessage` bridge.
 
-- **Strictly read-only:** Only calls `chrome.bookmarks.getTree()`. Never creates, edits, moves, or deletes anything in Chrome or Edge.
-- **Minimal permissions:** `["bookmarks", "storage"]` only — no broad host permissions and no background network requests.
+- **Strictly read-only:** Only calls `chrome.bookmarks.getTree()` and `chrome.history.search()`. Never creates, edits, moves, or deletes bookmarks or browsing history in Chrome or Edge.
+- **Minimal permissions:** `["bookmarks", "storage", "history"]` only — no broad host permissions and no background network requests.
+- **Search history stays in memory:** Past searches extracted from Chrome/Edge history are returned only while you type in the search bar and are never saved to extension storage, `localStorage`, or Firestore.
 - **No Google Cloud OAuth setup needed:** You sign in with Google directly on your dashboard page. The extension never touches Firebase or Firestore.
-- **URL safety:** Automatically skips `chrome://`, `edge://`, `javascript:`, `file:`, `data:`, and `about:` URLs — only `http://` and `https://` bookmarks are shared.
+- **URL safety:** Automatically skips `chrome://`, `edge://`, `javascript:`, `file:`, `data:`, and `about:` URLs — only `http://` and `https://` URLs are read.
 - **Large tree friendly:** Trees with more than 1,000 bookmarks (including 5,000+) are streamed in 1,000-item chunks so your browser never freezes.
 
 ---
@@ -50,8 +51,25 @@ npm run extension:config
 1. Open (or **refresh**) your Browser Dashboard tab.
 2. Click **Sync from Chrome** in the Bookmarks toolbar.
 3. If the modal was already open, click **Retry**.
-4. You should see **`Extension connected (v1.0)`** and a preview of any new, updated, removed, or conflicting bookmarks.
+4. You should see **`Extension connected (v1.1)`** and a preview of any new, updated, removed, or conflicting bookmarks.
 5. *(Optional, for syncing on another device without the extension)* Click **Upload snapshot** inside the dashboard's **Sync from Chrome** modal to store a private copy under your own Firestore account (`users/{uid}/snapshots/latest`).
+
+---
+
+## Updating from v1.0 & Search History Permission
+
+Version **1.1** adds the read-only `history` permission so the dashboard search bar can show your recent searches from Chrome/Edge (and optionally matching visited pages when you turn that on in **Settings → Search**).
+
+1. Open **`chrome://extensions`** (or **`edge://extensions`**).
+2. Click the **Reload** icon on **Browser Dashboard — Bookmark Reader (Read-Only)**.
+3. When prompted, approve the new **Read your browsing history** permission (if Chrome disables the extension until approved, toggle it back on and accept).
+4. Refresh your Browser Dashboard tab. You can verify the status under **Settings → Account / Sync** (`Connected`).
+
+### Privacy & Scope
+- **Strictly read-only:** The extension only calls `chrome.history.search()` (last 90 days, up to 500 entries scanned, returning at most 8 search queries and optionally 4 visited pages). It never calls any delete or write API — to remove a Chrome history item, use Chrome's own History page (`chrome://history`).
+- **Never stored or uploaded:** Results are returned directly to the open dashboard tab in memory and are never saved to disk or sent to any server.
+- **Cross-device history:** Chrome automatically includes searches from your other signed-in devices only if Chrome History Sync is enabled in your browser settings.
+- **Not Google Account "My Activity":** This extension only reads your browser's local/synced history database; it cannot access Google Account Web & App Activity ("My Activity") data.
 
 ---
 

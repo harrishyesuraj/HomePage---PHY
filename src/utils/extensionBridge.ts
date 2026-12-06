@@ -15,8 +15,11 @@ export interface ValidatedExtensionMessage {
   type: string;
   requestId?: string;
   version?: string;
+  hasHistory?: boolean;
   tree?: unknown[];
   items?: ChromeSnapshotItem[];
+  queries?: Array<{ text: string; lastVisitTime: number; count: number; engine: string }>;
+  pages?: Array<{ title: string; url: string; lastVisitTime: number }>;
   readAt?: number;
   bookmarkCount?: number;
   folderCount?: number;
@@ -31,6 +34,7 @@ const VALID_EXTENSION_RESPONSE_TYPES = new Set([
   'BD_BOOKMARKS',
   'BD_BOOKMARKS_CHUNK',
   'BD_BOOKMARKS_ERROR',
+  'BD_SEARCH_HISTORY_RESULT',
 ]);
 
 /**
@@ -114,10 +118,11 @@ export function chunkSnapshotItemsForFirestore(
 export interface ExtensionPingResult {
   connected: boolean;
   version: string | null;
+  hasHistory?: boolean;
 }
 
 /**
- * Sends { type: "BD_PING" } to the content script and waits for { type: "BD_PONG", version }.
+ * Sends { type: "BD_PING" } to the content script and waits for { type: "BD_PONG", version, hasHistory? }.
  */
 export function pingExtension(timeoutMs = 2000): Promise<ExtensionPingResult> {
   return new Promise((resolve) => {
@@ -126,7 +131,7 @@ export function pingExtension(timeoutMs = 2000): Promise<ExtensionPingResult> {
 
     const timer = setTimeout(() => {
       window.removeEventListener('message', onMessage);
-      resolve({ connected: false, version: null });
+      resolve({ connected: false, version: null, hasHistory: false });
     }, timeoutMs);
 
     const onMessage = (event: MessageEvent) => {
@@ -138,12 +143,149 @@ export function pingExtension(timeoutMs = 2000): Promise<ExtensionPingResult> {
       resolve({
         connected: true,
         version: typeof msg.version === 'string' && msg.version.trim() ? msg.version.trim() : '1.0',
+        hasHistory: msg.hasHistory === true,
       });
     };
 
     window.addEventListener('message', onMessage);
     window.postMessage({ type: 'BD_PING', requestId }, expectedOrigin);
   });
+}
+
+export interface ExtensionSearchHistoryResult {
+  queries: Array<{ text: string; lastVisitTime: number; count: number; engine: string }>;
+  pages: Array<{ title: string; url: string; lastVisitTime: number }>;
+  hasHistory: boolean;
+}
+
+const EMPTY_HISTORY_RESULT: ExtensionSearchHistoryResult = {
+  queries: [],
+  pages: [],
+  hasHistory: false,
+};
+
+/**
+ * Requests read-only Chrome search history via `{ type: "BD_SEARCH_HISTORY" }`.
+ * Resolves to empty results after `timeoutMs` (default 1000ms) when the extension
+ * is missing, outdated (no history permission), or slow. Never throws or blocks typing.
+ */
+export function searchHistory(
+  query: string,
+  limit = 8,
+  includePages = false,
+  timeoutMs = 1000,
+): Promise<ExtensionSearchHistoryResult> {
+  if (typeof window === 'undefined') return Promise.resolve(EMPTY_HISTORY_RESULT);
+  const safeLimit = Math.max(1, Math.min(8, Math.floor(limit)));
+  const cleanQuery = query.replace(/\s+/g, ' ').trim().slice(0, 100);
+
+  return new Promise((resolve) => {
+    const requestId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `hist_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const expectedOrigin = window.location.origin;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+    };
+
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve(EMPTY_HISTORY_RESULT);
+    }, timeoutMs);
+
+    const onMessage = (event: MessageEvent) => {
+      const msg = isValidExtensionMessage(event, expectedOrigin, window);
+      if (!msg || msg.type !== 'BD_SEARCH_HISTORY_RESULT') return;
+      if (msg.requestId !== requestId) return;
+      cleanup();
+
+      const queries = Array.isArray(msg.queries)
+        ? msg.queries
+            .filter(
+              (q): q is { text: string; lastVisitTime: number; count: number; engine: string } =>
+                Boolean(
+                  q &&
+                    typeof q === 'object' &&
+                    typeof q.text === 'string' &&
+                    q.text.trim().length > 0,
+                ),
+            )
+            .slice(0, safeLimit)
+            .map((q) => ({
+              text: q.text.trim().slice(0, 200),
+              lastVisitTime:
+                typeof q.lastVisitTime === 'number' && Number.isFinite(q.lastVisitTime)
+                  ? q.lastVisitTime
+                  : 0,
+              count:
+                typeof q.count === 'number' && Number.isFinite(q.count) && q.count >= 1
+                  ? Math.floor(q.count)
+                  : 1,
+              engine: typeof q.engine === 'string' && q.engine.trim() ? q.engine.trim() : 'google',
+            }))
+        : [];
+
+      const pages =
+        includePages && Array.isArray(msg.pages)
+          ? msg.pages
+              .filter(
+                (p): p is { title: string; url: string; lastVisitTime: number } =>
+                  Boolean(
+                    p &&
+                      typeof p === 'object' &&
+                      typeof p.url === 'string' &&
+                      isAllowedHttpUrl(p.url),
+                  ),
+              )
+              .slice(0, 4)
+              .map((p) => ({
+                title: typeof p.title === 'string' ? p.title.trim().slice(0, 200) : '',
+                url: p.url.trim(),
+                lastVisitTime:
+                  typeof p.lastVisitTime === 'number' && Number.isFinite(p.lastVisitTime)
+                    ? p.lastVisitTime
+                    : 0,
+              }))
+          : [];
+
+      resolve({
+        queries,
+        pages,
+        hasHistory: msg.hasHistory !== false,
+      });
+    };
+
+    window.addEventListener('message', onMessage);
+    window.postMessage(
+      {
+        type: 'BD_SEARCH_HISTORY',
+        requestId,
+        query: cleanQuery,
+        limit: safeLimit,
+        includePages: Boolean(includePages),
+      },
+      expectedOrigin,
+    );
+  });
+}
+
+export type ExtensionHistoryStatus = 'connected' | 'needs-update' | 'not-installed';
+
+export async function getExtensionHistoryStatus(): Promise<{
+  status: ExtensionHistoryStatus;
+  version: string | null;
+}> {
+  const ping = await pingExtension(1000);
+  if (!ping.connected) {
+    return { status: 'not-installed', version: null };
+  }
+  if (ping.hasHistory) {
+    return { status: 'connected', version: ping.version };
+  }
+  return { status: 'needs-update', version: ping.version };
 }
 
 export interface ExtensionBookmarksResult {

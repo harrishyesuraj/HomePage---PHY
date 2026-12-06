@@ -2,12 +2,13 @@
   "manifest_version": 3,
   "name": "Browser Dashboard — Bookmark Reader (Read-Only)",
   "short_name": "Dashboard Sync",
-  "version": "1.0",
-  "description": "Reads Chrome/Edge bookmarks for your personal Browser Dashboard. Strictly read-only — never edits, moves, or deletes browser bookmarks.",
+  "version": "1.1",
+  "description": "Reads Chrome/Edge bookmarks and recent search history for your personal Browser Dashboard. Strictly read-only — never edits, moves, or deletes browser data.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAz0hQmKPOJyrv7CffbnIZSaYJ8YCuKbfRXy3zfJXbBdCRqkzrJQsaV0tLwzHGm8I+vzSW3VKhIO+gLz4PkftBZ7BzWQOBhhhtErbIJLG1LwYgCLhjmGXA4DNtVdH+ih3Ns/jupoHTt/SDuix2YlyYs2R2nkRl34WIEYHuqp506AZ8nhB2i2l8CGChowqTzs9H3LxYfRmXEI2OxsyJK/GeP54aPR7zxj388jW5p7uoAwHH2i35e6AXrApBSOHoTdH80bmx5le3IJY/uylFb/Xa/pUjj4nu5KsDmEb72wGZ0HTwfAOYh2EbcQMESJWtKASo5+DV+T4nSnSeDuUXWH2B0wIDAQAB",
   "permissions": [
     "bookmarks",
-    "storage"
+    "storage",
+    "history"
   ],
   "icons": {
     "16": "icons/icon16.png",

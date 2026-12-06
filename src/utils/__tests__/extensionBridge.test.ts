@@ -201,7 +201,7 @@ describe('Companion Extension — tree flattening, URL filtering, validation & c
     const manifest = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf8'));
 
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.permissions).toEqual(['bookmarks', 'storage']);
+    expect(manifest.permissions).toEqual(['bookmarks', 'storage', 'history']);
     expect(manifest.host_permissions).toBeUndefined();
     expect(typeof manifest.key).toBe('string');
     expect(manifest.key.length).toBeGreaterThan(100);
@@ -209,6 +209,7 @@ describe('Companion Extension — tree flattening, URL filtering, validation & c
     for (const file of ['background.js', 'content.js', 'popup.js', 'config.js']) {
       const src = fs.readFileSync(path.join(extDir, file), 'utf8');
       expect(src).not.toMatch(/chrome\.bookmarks\.(create|update|move|remove|removeTree)\b/);
+      expect(src).not.toMatch(/chrome\.history\.(deleteUrl|deleteAll|deleteRange|addUrl)\b/);
       expect(src).not.toMatch(/launchWebAuthFlow|signInWithPopup/);
     }
   });

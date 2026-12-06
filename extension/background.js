@@ -2,9 +2,10 @@
  * Browser Dashboard — Strictly Read-Only MV3 Background Service Worker
  *
  * Security & privacy guarantees:
- * - Uses ONLY chrome.bookmarks.getTree() (read-only).
- * - ZERO calls to create / update / move / remove bookmarks.
+ * - Uses ONLY chrome.bookmarks.getTree() and chrome.history.search() (read-only).
+ * - ZERO calls to create / update / move / remove bookmarks or modify/clear history.
  * - ZERO network calls, ZERO Firebase auth, ZERO Firestore writes.
+ * - Never persists history entries anywhere (in-memory response only).
  * - Filters out non-http(s) URLs (chrome://, javascript:, file:, data:, edge://, about:).
  */
 importScripts('config.js');
@@ -114,6 +115,186 @@ function readChromeBookmarks() {
   });
 }
 
+const HISTORY_LOOKBACK_MS = 90 * 24 * 60 * 60 * 1000;
+const HISTORY_MAX_RESULTS = 500;
+const MAX_HISTORY_QUERIES = 8;
+const MAX_HISTORY_PAGES = 4;
+
+function normalizeSearchText(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function extractSearchQueryFromUrl(rawUrl) {
+  if (!isAllowedHttpUrl(rawUrl)) return null;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  const path = parsed.pathname.toLowerCase();
+  const params = parsed.searchParams;
+
+  let engine = null;
+  let rawQuery = null;
+
+  if (
+    (host === 'google.com' ||
+      /^google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host) ||
+      /^encrypted\.google\.com$/.test(host)) &&
+    (path === '/search' || path === '/webhp' || path === '/m')
+  ) {
+    engine = 'google';
+    rawQuery = params.get('q');
+  } else if (host === 'bing.com' || host.endsWith('.bing.com')) {
+    if (path === '/search' || path === '/images/search' || path === '/videos/search' || path === '/news/search') {
+      engine = 'bing';
+      rawQuery = params.get('q');
+    }
+  } else if (host === 'duckduckgo.com' || host === 'html.duckduckgo.com' || host === 'lite.duckduckgo.com') {
+    engine = 'duckduckgo';
+    rawQuery = params.get('q');
+  } else if (host === 'search.brave.com') {
+    if (path === '/search' || path === '/images' || path === '/news' || path === '/videos') {
+      engine = 'brave';
+      rawQuery = params.get('q');
+    }
+  } else if (host === 'search.yahoo.com' || /\.search\.yahoo\.com$/.test(host)) {
+    engine = 'yahoo';
+    rawQuery = params.get('p');
+  } else if (host === 'ecosia.org') {
+    if (path === '/search' || path === '/images' || path === '/news' || path === '/videos') {
+      engine = 'ecosia';
+      rawQuery = params.get('q');
+    }
+  } else if (host === 'startpage.com' || host === 'eu.startpage.com') {
+    engine = 'startpage';
+    rawQuery = params.get('query') || params.get('q');
+  }
+
+  if (!engine || !rawQuery) return null;
+  const text = normalizeSearchText(rawQuery);
+  if (!text || text.length > 200) return null;
+  return { text, engine };
+}
+
+function hasHistoryApi() {
+  return Boolean(chrome.history && typeof chrome.history.search === 'function');
+}
+
+function readChromeSearchHistory(rawQuery, rawLimit, includePages) {
+  if (!hasHistoryApi()) {
+    return Promise.resolve({ queries: [], pages: [], hasHistory: false });
+  }
+
+  const filterText = typeof rawQuery === 'string' ? rawQuery.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+  const filterLower = filterText.toLowerCase();
+  const limit = Math.max(
+    1,
+    Math.min(MAX_HISTORY_QUERIES, typeof rawLimit === 'number' && Number.isFinite(rawLimit) ? Math.floor(rawLimit) : MAX_HISTORY_QUERIES),
+  );
+  const startTime = Date.now() - HISTORY_LOOKBACK_MS;
+
+  return new Promise((resolve) => {
+    chrome.history.search(
+      {
+        text: filterText,
+        startTime,
+        maxResults: HISTORY_MAX_RESULTS,
+      },
+      (items) => {
+        const err = chrome.runtime.lastError;
+        if (err || !Array.isArray(items)) {
+          resolve({ queries: [], pages: [], hasHistory: true });
+          return;
+        }
+
+        const queryMap = new Map();
+        const pageMap = new Map();
+
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i];
+          if (!item || typeof item.url !== 'string' || !isAllowedHttpUrl(item.url)) continue;
+
+          const lastVisitTime =
+            typeof item.lastVisitTime === 'number' && Number.isFinite(item.lastVisitTime)
+              ? item.lastVisitTime
+              : 0;
+          const visitCount =
+            typeof item.visitCount === 'number' && Number.isFinite(item.visitCount) && item.visitCount >= 1
+              ? Math.floor(item.visitCount)
+              : 1;
+
+          const extracted = extractSearchQueryFromUrl(item.url);
+          if (extracted) {
+            const key = extracted.text.toLowerCase();
+            if (!filterLower || key.includes(filterLower)) {
+              const existing = queryMap.get(key);
+              if (!existing) {
+                queryMap.set(key, {
+                  text: extracted.text,
+                  engine: extracted.engine,
+                  lastVisitTime,
+                  count: visitCount,
+                });
+              } else {
+                existing.count += visitCount;
+                if (lastVisitTime > existing.lastVisitTime) {
+                  existing.lastVisitTime = lastVisitTime;
+                  existing.text = extracted.text;
+                  existing.engine = extracted.engine;
+                }
+              }
+            }
+            continue;
+          }
+
+          if (includePages === true && filterLower) {
+            const title = typeof item.title === 'string' ? item.title.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+            const url = item.url.trim();
+            const matchesTitle = title.toLowerCase().includes(filterLower);
+            const matchesUrl = url.toLowerCase().includes(filterLower);
+            if (!matchesTitle && !matchesUrl) continue;
+
+            const existingPage = pageMap.get(url);
+            if (!existingPage || lastVisitTime > existingPage.lastVisitTime) {
+              pageMap.set(url, {
+                title: title || url,
+                url,
+                lastVisitTime,
+              });
+            }
+          }
+        }
+
+        const queries = Array.from(queryMap.values())
+          .sort((a, b) => {
+            if (filterLower) {
+              const aPrefix = a.text.toLowerCase().startsWith(filterLower) ? 1 : 0;
+              const bPrefix = b.text.toLowerCase().startsWith(filterLower) ? 1 : 0;
+              if (aPrefix !== bPrefix) return bPrefix - aPrefix;
+            }
+            if (b.lastVisitTime !== a.lastVisitTime) return b.lastVisitTime - a.lastVisitTime;
+            return b.count - a.count;
+          })
+          .slice(0, limit);
+
+        const pages =
+          includePages === true && filterLower
+            ? Array.from(pageMap.values())
+                .sort((a, b) => b.lastVisitTime - a.lastVisitTime)
+                .slice(0, MAX_HISTORY_PAGES)
+            : [];
+
+        resolve({ queries, pages, hasHistory: true });
+      },
+    );
+  });
+}
+
 function isAllowedSenderOrigin(sender) {
   const allowed = (self.BD_EXTENSION_CONFIG && self.BD_EXTENSION_CONFIG.ALLOWED_ORIGINS) || [];
   const rawUrl = (sender && (sender.origin || (sender.tab && sender.tab.url))) || '';
@@ -139,8 +320,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     const origin = sender.origin || (sender.tab && sender.tab.url ? new URL(sender.tab.url).origin : '');
     saveStoredStatus({ lastConnectedAt: Date.now(), lastConnectedOrigin: origin }).then(() => {
-      sendResponse({ ok: true, version: chrome.runtime.getManifest().version });
+      sendResponse({
+        ok: true,
+        version: chrome.runtime.getManifest().version,
+        hasHistory: hasHistoryApi(),
+      });
     });
+    return true;
+  }
+
+  if (message.type === 'BD_SEARCH_HISTORY') {
+    if (!isAllowedSenderOrigin(sender)) {
+      sendResponse({ ok: false, error: 'Unauthorized origin', queries: [], pages: [], hasHistory: false });
+      return false;
+    }
+    readChromeSearchHistory(message.query, message.limit, message.includePages === true)
+      .then((result) => {
+        sendResponse({
+          ok: true,
+          queries: result.queries,
+          pages: result.pages,
+          hasHistory: result.hasHistory,
+        });
+      })
+      .catch(() => {
+        sendResponse({ ok: false, queries: [], pages: [], hasHistory: hasHistoryApi() });
+      });
     return true;
   }
 

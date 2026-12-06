@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { SiteFavicon } from './SiteFavicon';
+import {
+  DROPDOWN_ROW_BASE_CLASS,
+  DROPDOWN_ROW_HIGHLIGHT_CLASS,
+  DROPDOWN_ROW_IDLE_CLASS,
+  DropdownPanel,
+} from './DropdownPanel';
 
 export interface OptionPickerItem {
   id: string;
@@ -235,7 +240,7 @@ export const OptionPicker: React.FC<OptionPickerProps> = ({
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);
-        triggerRef.current?.focus();
+        triggerRef.current?.focus({ preventScroll: true });
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -262,7 +267,7 @@ export const OptionPicker: React.FC<OptionPickerProps> = ({
       if (onAfterSelect) {
         onAfterSelect();
       } else {
-        triggerRef.current?.focus();
+        triggerRef.current?.focus({ preventScroll: true });
       }
     },
     [onChange, onAfterSelect],
@@ -313,24 +318,6 @@ export const OptionPicker: React.FC<OptionPickerProps> = ({
   const activeDescendantId =
     open && items[highlightedIdx] ? `${menuId}-opt-${items[highlightedIdx].id}` : undefined;
 
-  const transformClass = position?.isMobileSheet
-    ? entered
-      ? 'opacity-100 translate-y-0'
-      : 'opacity-0 translate-y-3'
-    : position?.placement === 'top'
-      ? entered
-        ? 'opacity-100 translate-y-0 scale-100'
-        : 'opacity-0 translate-y-1.5 scale-[0.98]'
-      : entered
-        ? 'opacity-100 translate-y-0 scale-100'
-        : 'opacity-0 -translate-y-1.5 scale-[0.98]';
-
-  const originClass = position?.isMobileSheet
-    ? 'origin-bottom'
-    : position?.placement === 'top'
-      ? 'origin-bottom-left'
-      : 'origin-top-left';
-
   return (
     <>
       <button
@@ -371,42 +358,32 @@ export const OptionPicker: React.FC<OptionPickerProps> = ({
         />
       </button>
 
-      {mounted &&
-        position &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <>
-            {position.isMobileSheet && (
-              <div
-                aria-hidden="true"
-                onClick={() => setOpen(false)}
-                className={`fixed inset-0 z-[59] bg-black/50 transition-opacity duration-150 motion-reduce:transition-none ${
-                  entered ? 'opacity-100' : 'opacity-0'
-                }`}
-              />
-            )}
-            <div
-              ref={menuRef}
-              style={
-                position.isMobileSheet
-                  ? {
-                      position: 'fixed',
-                      left: 12,
-                      right: 12,
-                      bottom: 12,
-                      maxHeight: position.maxHeight,
-                    }
-                  : {
-                      position: 'fixed',
-                      top: position.top,
-                      bottom: position.bottom,
-                      left: position.left,
-                      width: position.width,
-                      maxHeight: position.maxHeight,
-                    }
-              }
-              className={`z-[60] glass-popover rounded-2xl p-1.5 shadow-2xl border border-white/[0.12] flex flex-col overflow-hidden transition-[transform,opacity] duration-150 ease-out motion-reduce:transition-none ${originClass} ${transformClass}`}
-            >
+      {mounted && position && (
+        <DropdownPanel
+          panelRef={menuRef}
+          entered={entered}
+          placement={position.placement}
+          showBackdrop={position.isMobileSheet}
+          onBackdropClick={() => setOpen(false)}
+          style={
+            position.isMobileSheet
+              ? {
+                  position: 'fixed',
+                  left: 12,
+                  right: 12,
+                  bottom: 12,
+                  maxHeight: position.maxHeight,
+                }
+              : {
+                  position: 'fixed',
+                  top: position.top,
+                  bottom: position.bottom,
+                  left: position.left,
+                  width: position.width,
+                  maxHeight: position.maxHeight,
+                }
+          }
+        >
               {position.isMobileSheet && (
                 <div
                   id={labelId}
@@ -439,12 +416,12 @@ export const OptionPicker: React.FC<OptionPickerProps> = ({
                       aria-selected={isSelected}
                       onMouseEnter={() => setHighlightedIdx(idx)}
                       onClick={() => selectItem(item.id)}
-                      className={`w-full min-h-[44px] flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors duration-150 motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
+                      className={`${DROPDOWN_ROW_BASE_CLASS} ${
                         isHighlighted
-                          ? 'bg-white/[0.12] text-white'
+                          ? DROPDOWN_ROW_HIGHLIGHT_CLASS
                           : isSelected
                             ? 'bg-white/[0.06] text-zinc-100 hover:bg-white/[0.1]'
-                            : 'text-zinc-200 hover:bg-white/[0.08]'
+                            : DROPDOWN_ROW_IDLE_CLASS
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -502,10 +479,8 @@ export const OptionPicker: React.FC<OptionPickerProps> = ({
                   ))}
                 </div>
               )}
-            </div>
-          </>,
-          document.body,
-        )}
+        </DropdownPanel>
+      )}
     </>
   );
 };

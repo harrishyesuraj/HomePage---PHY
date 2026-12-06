@@ -36,7 +36,7 @@
 }
 
 html {
-  scroll-snap-type: y proximity;
+  scroll-padding-top: 3.5rem;
 }
 
 html,
@@ -106,8 +106,8 @@ html[data-scrolling="true"] .hero-parallax-content {
   will-change: transform, opacity;
 }
 
-.hero-snap-section {
-  scroll-snap-align: start;
+.hero-section {
+  overflow-anchor: none;
 }
 
 /* Top bar transitions from transparent over wallpaper to frosted bar on scroll via CSS only */

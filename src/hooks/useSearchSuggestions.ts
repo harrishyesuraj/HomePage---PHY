@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchSuggestionsFromApi, type SuggestFetcher } from '../lib/suggestClient';
 
-export const SUGGEST_DEBOUNCE_MS = 200;
+export const SUGGEST_DEBOUNCE_MS = 150;
 
 /**
  * Pure controller helper used by both `useSearchSuggestions` and unit tests
- * to verify 200ms debouncing, AbortController cancellation of stale requests,
- * and silent empty-array fallback on errors.
+ * to verify 150ms debouncing, AbortController cancellation of stale requests,
+ * engine switching, and silent empty-array fallback on errors.
  */
 export function createDebouncedSuggestionController(
   fetcher: SuggestFetcher,
@@ -29,10 +29,10 @@ export function createDebouncedSuggestionController(
     requestSeq++;
   };
 
-  const schedule = (rawQuery: string, enabled: boolean) => {
+  const schedule = (rawQuery: string, enabled: boolean, engineId?: string) => {
     cancel();
     const clean = rawQuery.trim();
-    if (!enabled || clean.length < 2 || clean.length > 100) {
+    if (!enabled || clean.length < 1 || clean.length > 100) {
       onResults([]);
       return;
     }
@@ -43,9 +43,12 @@ export function createDebouncedSuggestionController(
       const controller = new AbortController();
       activeController = controller;
       try {
-        const items = await fetcher(clean, controller.signal);
+        const items =
+          engineId !== undefined
+            ? await fetcher(clean, controller.signal, engineId)
+            : await fetcher(clean, controller.signal);
         if (controller.signal.aborted || mySeq !== requestSeq) return;
-        onResults(Array.isArray(items) ? items.slice(0, 8) : []);
+        onResults(Array.isArray(items) ? items.slice(0, 10) : []);
       } catch {
         if (controller.signal.aborted || mySeq !== requestSeq) return;
         onResults([]);
@@ -63,6 +66,7 @@ export function createDebouncedSuggestionController(
 export function useSearchSuggestions(
   query: string,
   enabled: boolean,
+  engineId = 'google',
   fetcher: SuggestFetcher = fetchSuggestionsFromApi,
 ): string[] {
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -78,8 +82,8 @@ export function useSearchSuggestions(
   }, [fetcher]);
 
   useEffect(() => {
-    controllerRef.current?.schedule(query, enabled);
-  }, [query, enabled]);
+    controllerRef.current?.schedule(query, enabled, engineId);
+  }, [query, enabled, engineId]);
 
   return suggestions;
 }

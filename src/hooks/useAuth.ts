@@ -13,6 +13,7 @@ import {
 } from '../lib/firebase';
 import { clearUserWallpaperCachesOnSignOut } from '../lib/wallpaperDb';
 import { clearCachedAppearance } from '../utils/themeColors';
+import { clearLocalSearchHistory } from '../utils/localSearchHistory';
 
 export interface AuthErrorState {
   code: string;
@@ -135,6 +136,7 @@ export function useAuth() {
     const prevUid = auth.currentUser?.uid ?? cachedHint?.uid ?? null;
     writeCachedUserHint(null);
     clearCachedAppearance();
+    clearLocalSearchHistory();
     setCachedHint(null);
     await clearUserWallpaperCachesOnSignOut(prevUid).catch(() => {});
     await signOut(auth);

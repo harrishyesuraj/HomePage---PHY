@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type {
   CustomSearchEngine,
@@ -12,6 +12,19 @@ import {
   resolveActiveSearchEngine,
   validateCustomSearchEngine,
 } from '../utils/webSearch';
+import {
+  SEARCH_HISTORY_EVENT,
+  SEARCH_PREFS_EVENT,
+  clearLocalSearchHistory,
+  readLocalSearchHistory,
+  readLocalSearchPrefs,
+  writeLocalSearchPrefs,
+  type LocalSearchPrefs,
+} from '../utils/localSearchHistory';
+import {
+  getExtensionHistoryStatus,
+  type ExtensionHistoryStatus,
+} from '../utils/extensionBridge';
 import { resolveSiteFavicon } from '../lib/faviconClient';
 import { EngineLogo } from './SearchBarWidget';
 
@@ -51,6 +64,30 @@ export const SearchSettingsSection: React.FC<SearchSettingsSectionProps> = ({
   const [name, setName] = useState('');
   const [urlTemplate, setUrlTemplate] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [localPrefs, setLocalPrefs] = useState<LocalSearchPrefs>(() => readLocalSearchPrefs());
+  const [historyCount, setHistoryCount] = useState<number>(() => readLocalSearchHistory().length);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [extHistoryStatus, setExtHistoryStatus] = useState<ExtensionHistoryStatus | null>(null);
+
+  useEffect(() => {
+    const syncPrefs = () => setLocalPrefs(readLocalSearchPrefs());
+    const syncHistory = () => setHistoryCount(readLocalSearchHistory().length);
+    window.addEventListener(SEARCH_PREFS_EVENT, syncPrefs);
+    window.addEventListener(SEARCH_HISTORY_EVENT, syncHistory);
+    let active = true;
+    getExtensionHistoryStatus().then((res) => {
+      if (active) setExtHistoryStatus(res.status);
+    });
+    return () => {
+      active = false;
+      window.removeEventListener(SEARCH_PREFS_EVENT, syncPrefs);
+      window.removeEventListener(SEARCH_HISTORY_EVENT, syncHistory);
+    };
+  }, []);
+
+  const updateLocalPref = (patch: Partial<LocalSearchPrefs>) => {
+    setLocalPrefs(writeLocalSearchPrefs(patch));
+  };
 
   const hiddenIds = profile.hiddenSearchEngineIds ?? [];
   const customEngines = profile.customSearchEngines ?? [];
@@ -277,6 +314,119 @@ export const SearchSettingsSection: React.FC<SearchSettingsSectionProps> = ({
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="pt-4 border-t border-white/[0.08] space-y-4">
+          <label className="flex items-center justify-between gap-4 cursor-pointer">
+            <div>
+              <p className="text-zinc-100 font-medium">Live suggestions</p>
+              <p className="text-xs text-zinc-400">
+                What you type is sent to the search engine&apos;s suggestion service through this
+                app&apos;s server.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={localPrefs.liveSuggestions}
+              onChange={(e) => updateLocalPref({ liveSuggestions: e.target.checked })}
+              className="w-4 h-4 accent-indigo-500 cursor-pointer shrink-0"
+            />
+          </label>
+
+          <label className="flex items-center justify-between gap-4 cursor-pointer">
+            <div>
+              <p className="text-zinc-100 font-medium">Remember my searches on this device</p>
+              <p className="text-xs text-zinc-400">
+                Stored only in this browser (up to 100 searches, never synced to Firestore). Cleared
+                when you sign out.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={localPrefs.rememberSearches}
+              onChange={(e) => updateLocalPref({ rememberSearches: e.target.checked })}
+              className="w-4 h-4 accent-indigo-500 cursor-pointer shrink-0"
+            />
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-zinc-100 font-medium">Clear search history</p>
+              <p className="text-xs text-zinc-400">
+                {historyCount === 0
+                  ? 'No saved searches on this device.'
+                  : `${historyCount} saved ${historyCount === 1 ? 'search' : 'searches'} on this device.`}
+              </p>
+            </div>
+            {confirmClear ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(false)}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-zinc-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearLocalSearchHistory();
+                    setHistoryCount(0);
+                    setConfirmClear(false);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-rose-500/80 hover:bg-rose-500 text-xs font-medium text-white cursor-pointer"
+                >
+                  Confirm clear
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={historyCount === 0}
+                onClick={() => setConfirmClear(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-40 disabled:cursor-not-allowed text-xs font-medium text-zinc-100 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Clear search history
+              </button>
+            )}
+          </div>
+
+          <label className="flex items-center justify-between gap-4 cursor-pointer">
+            <div>
+              <p className="text-zinc-100 font-medium">Include Chrome search history</p>
+              <p className="text-xs text-zinc-400">
+                Read-only via the companion extension. Kept in memory only for the open dropdown.
+                {extHistoryStatus === 'needs-update'
+                  ? ' Reload the extension to approve the History permission.'
+                  : extHistoryStatus === 'not-installed'
+                    ? ' Extension not detected.'
+                    : ''}
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={localPrefs.includeChromeHistory}
+              onChange={(e) => updateLocalPref({ includeChromeHistory: e.target.checked })}
+              className="w-4 h-4 accent-indigo-500 cursor-pointer shrink-0"
+            />
+          </label>
+
+          <label className="flex items-center justify-between gap-4 cursor-pointer">
+            <div>
+              <p className="text-zinc-100 font-medium">Include visited pages from Chrome</p>
+              <p className="text-xs text-zinc-400">
+                Show up to 4 matching http/https pages from your Chrome history while typing.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              disabled={!localPrefs.includeChromeHistory}
+              checked={localPrefs.includeChromePages}
+              onChange={(e) => updateLocalPref({ includeChromePages: e.target.checked })}
+              className="w-4 h-4 accent-indigo-500 cursor-pointer disabled:opacity-40 shrink-0"
+            />
+          </label>
         </div>
       </div>
 

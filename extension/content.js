@@ -5,10 +5,12 @@
  *   Dashboard -> Extension:
  *     { type: "BD_PING", requestId? }
  *     { type: "BD_GET_BOOKMARKS", requestId? }
+ *     { type: "BD_SEARCH_HISTORY", requestId?, query, limit?, includePages? }
  *
  *   Extension -> Dashboard:
- *     { type: "BD_PONG", version, requestId? }
+ *     { type: "BD_PONG", version, hasHistory, requestId? }
  *     { type: "BD_BOOKMARKS", tree, readAt, bookmarkCount, folderCount, requestId? }
+ *     { type: "BD_SEARCH_HISTORY_RESULT", requestId?, queries, pages, hasHistory }
  *
  * For large bookmark trees (> CHUNK_SIZE, e.g. 5000+ items), chunks of 1000
  * flattened items are streamed with event-loop yields so the tab never freezes:
@@ -117,14 +119,70 @@
     const requestId = typeof data.requestId === 'string' ? data.requestId : undefined;
 
     if (data.type === 'BD_PING') {
-      const version = chrome.runtime.getManifest().version || '1.0';
-      window.postMessage({ type: 'BD_PONG', version, requestId }, window.location.origin);
+      const manifest = chrome.runtime.getManifest();
+      const version = manifest.version || '1.0';
+      const perms = Array.isArray(manifest.permissions) ? manifest.permissions : [];
+      const hasHistory = perms.includes('history');
+      window.postMessage({ type: 'BD_PONG', version, hasHistory, requestId }, window.location.origin);
       try {
         chrome.runtime.sendMessage({ type: 'BD_RECORD_PING' }, () => {
           void chrome.runtime.lastError;
         });
       } catch {
         // Ignore if service worker is waking up
+      }
+      return;
+    }
+
+    if (data.type === 'BD_SEARCH_HISTORY') {
+      const query = typeof data.query === 'string' ? data.query.slice(0, 100) : '';
+      const limit =
+        typeof data.limit === 'number' && Number.isFinite(data.limit)
+          ? Math.max(1, Math.min(8, Math.floor(data.limit)))
+          : 8;
+      const includePages = data.includePages === true;
+
+      try {
+        chrome.runtime.sendMessage(
+          { type: 'BD_SEARCH_HISTORY', query, limit, includePages },
+          (response) => {
+            const runtimeErr = chrome.runtime.lastError;
+            if (runtimeErr || !response || !response.ok) {
+              window.postMessage(
+                {
+                  type: 'BD_SEARCH_HISTORY_RESULT',
+                  requestId,
+                  queries: [],
+                  pages: [],
+                  hasHistory: Boolean(response && response.hasHistory),
+                },
+                window.location.origin,
+              );
+              return;
+            }
+            window.postMessage(
+              {
+                type: 'BD_SEARCH_HISTORY_RESULT',
+                requestId,
+                queries: Array.isArray(response.queries) ? response.queries : [],
+                pages: includePages && Array.isArray(response.pages) ? response.pages : [],
+                hasHistory: response.hasHistory !== false,
+              },
+              window.location.origin,
+            );
+          },
+        );
+      } catch {
+        window.postMessage(
+          {
+            type: 'BD_SEARCH_HISTORY_RESULT',
+            requestId,
+            queries: [],
+            pages: [],
+            hasHistory: false,
+          },
+          window.location.origin,
+        );
       }
       return;
     }

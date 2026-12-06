@@ -894,7 +894,7 @@ export default function App() {
           <SectionErrorBoundary sectionName="Hero">
             <section
               aria-label="Home hero"
-              className="hero-snap-section relative z-10 min-h-[calc(100dvh-3.5rem)] flex flex-col justify-between dashboard-container pt-4 pb-6"
+              className="hero-section relative z-10 min-h-[calc(100dvh-3.5rem)] flex flex-col justify-between dashboard-container pt-4 pb-6"
             >
               {/* Top alerts inside hero (if any) */}
               <div className="space-y-2 max-w-[760px] w-full mx-auto">
@@ -1011,7 +1011,7 @@ export default function App() {
           {hasBelowHeroSections && (
             <main
               ref={belowHeroRef}
-              className="below-hero-snap relative z-10 dashboard-container pt-6 pb-20 space-y-6 flex-1"
+              className="relative z-10 dashboard-container pt-6 pb-20 space-y-6 flex-1"
             >
               {showWallpaperTuning && (
                 <ScrollReveal>
